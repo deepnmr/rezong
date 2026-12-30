@@ -105,12 +105,15 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
 ## Pause and resume
 
 `rezong pause <key> [--note]` / `rezong resume <key>` deliver `/goal pause` / `/goal resume`
-via `herdr agent prompt --wait`, then confirm on screen (within 8 reads, 700 ms apart):
-`Goal paused.` / `Goal resumed.`, or `No active goal.` (also confirmed - nothing to pause;
-such a lane cannot wake itself). Confirmed pause sets status `paused` (remembering
-`pausedFrom`) and sends one `escape` to stop a running turn. Confirmed resume restores
-`pausedFrom` (default `working`) and resets activity. Unconfirmed: previous status kept,
-`PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exit 3. Paused lanes are skipped by `freshness`.
+via `herdr agent prompt --wait`, then confirm on screen (within 8 reads, 700 ms apart) by one
+more line than before: `Goal paused.` / `Goal resumed.`, or `No active goal.` (also confirmed -
+nothing to pause; such a lane cannot wake itself). Only `working` and `not-done` lanes can be
+paused; a claimed lane is refused (exit 2): object to the claim first. Confirmed pause sets
+status `paused` (remembering `pausedFrom`) and sends one `escape` when a turn is running.
+Confirmed resume restores `pausedFrom` (default `working`) and resets activity. Unconfirmed or
+not delivered: previous status kept, `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exit 3.
+`freshness` leaves paused lanes alone, but prints `PAUSED_BUT_WORKING <key> pane=<pane>` once
+when one works on: look at the pane, then stop it there or `rezong resume` it.
 
 ## Done-signal grammar
 

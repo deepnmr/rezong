@@ -29,10 +29,25 @@ const skippedByConfig = (config: RezongConfig, pane: Pane): boolean =>
   config.ignorePanes.includes(pane.paneId) ||
   (config.workspaces.length > 0 && !config.workspaces.includes(pane.workspaceId));
 
+const PAUSED_WORK_TICKS = 2;
+
+/** Reports, once per pause, a paused lane seen at work on two ticks in a row. The pause itself stands. */
+const pausedLines = async (registry: Registry, lane: Lane, pane: Pane): Promise<string[]> => {
+  const seen = lane.pausedWork ?? 0;
+  if (seen >= PAUSED_WORK_TICKS) return [];
+  const next = pane.agentStatus === "working" ? seen + 1 : 0;
+  if (next === seen) return [];
+  const counted = await registry.update(lane.key, (fresh) =>
+    fresh.status === "paused" ? { ...fresh, pausedWork: next } : null,
+  );
+  return counted && next === PAUSED_WORK_TICKS ? [`PAUSED_BUT_WORKING ${lane.key} pane=${lane.pane}`] : [];
+};
+
 /**
  * One freshness sweep over lanes with status `working` or `not-done`.
  * Nudges quiet lanes, posts their latest report through `hooks.threadReply`,
  * and reports lanes whose pane vanished (once, recorded in history).
+ * Of paused lanes it only reports those that work all the same.
  */
 export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
   const { config, herdr, registry, journal, clock, run } = deps;
@@ -46,10 +61,14 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
     // Deliveries to the lanes before this one take seconds, so each lane is read when its turn comes.
     const lane = await registry.read(key);
     if (!lane) continue;
-    if (lane.status !== "working" && lane.status !== "not-done") continue;
+    if (lane.status !== "working" && lane.status !== "not-done" && lane.status !== "paused") continue;
     if (config.ignorePanes.includes(lane.pane)) continue;
 
     const pane = panes.find((item) => item.paneId === lane.pane);
+    if (lane.status === "paused") {
+      if (pane && !skippedByConfig(config, pane)) lines.push(...(await pausedLines(registry, lane, pane)));
+      continue;
+    }
     if (!pane) {
       if (!lane.history.some((item) => item.note === LOST_NOTE)) {
         const lost = await registry.update(key, (fresh) =>

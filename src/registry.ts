@@ -24,6 +24,8 @@ export type Lane = {
   lastPostedReportAt?: number;
   /** Set once `watch` has announced the current claim. */
   claimAnnounced?: boolean;
+  /** Freshness ticks in a row that saw this paused lane at work; stays 2 once that was reported. */
+  pausedWork?: number;
   history: { at: string; status: LaneStatus; note?: string }[];
 };
 

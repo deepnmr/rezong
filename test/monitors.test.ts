@@ -183,6 +183,26 @@ describe("freshness", () => {
     expect((await deps.registry.read("alpha"))?.lastActivityAt).toBe(T0 + 30 * MIN);
   });
 
+  test("a paused lane that works two ticks in a row is reported once and stays paused", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "working");
+    await deps.registry.write(makeLane({ status: "paused" }));
+    const tickWith = async (status: string): Promise<string[]> => {
+      for (const pane of world.panes) pane.agent_status = status;
+      return freshnessTick(deps);
+    };
+    expect(await tickWith("working")).toEqual([]);
+    expect(await tickWith("idle")).toEqual([]);
+    expect(await tickWith("working")).toEqual([]);
+    expect(await tickWith("working")).toEqual(["PAUSED_BUT_WORKING alpha pane=w:p1"]);
+    expect(await tickWith("working")).toEqual([]);
+    expect(await tickWith("idle")).toEqual([]);
+    expect(await tickWith("working")).toEqual([]);
+    expect(await tickWith("working")).toEqual([]);
+    expect((await deps.registry.read("alpha"))?.status).toBe("paused");
+    expect(world.prompts).toEqual([]);
+  });
+
   test("skips paused lanes, ignored panes and foreign workspaces", async () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       ignorePanes: ["w:p2"],

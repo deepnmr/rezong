@@ -88,6 +88,7 @@ type Lane = {
   lastActivityAt: number;                           // ms; set by launch, report, nudge delivery
   lastNudgeAt?: number; lastPostedReportAt?: number;
   claimAnnounced?: boolean;                         // watch has announced the current claim
+  pausedWork?: number;                              // freshness ticks in a row that saw it work while paused
   history: { at: string; status: Lane["status"]; note?: string }[];
 };
 ```
@@ -240,12 +241,16 @@ there is none, the worktree the `cwd` itself is in. No repository, no such folde
 ## Pause (`src/pause.ts`)
 
 `pause <key> [--note]` / `resume <key>`: deliver `/goal pause` (resp. `/goal resume`) via
-`prompt` of the herdr adapter. Confirmation: within 8 reads (700 ms apart) the pane screen gains a whole
-line matching `Goal paused.` / `Goal resumed.` (numaru) or `No active goal.` (nothing to pause -> also
-confirmed; such a lane cannot wake itself). Confirmed pause: status `paused` (remember `pausedFrom`),
-then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `pausedFrom` (default
-`working`) and reset `lastActivityAt`. Unconfirmed: keep the previous status, print
-`PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exit 3. Paused lanes are skipped by freshness.
+`prompt` of the herdr adapter. Only a `working` or `not-done` lane is paused; `done-claimed` and `closed` are
+refused (`PAUSE_REFUSED <key> <status>`, exit 2), since a resume would lose the claim. Confirmation: the last 200
+screen lines are read before sending, and within 8 reads after it (700 ms apart) one of the whole lines
+`Goal paused.` / `Goal resumed.` (numaru) or `No active goal.` (nothing to pause -> also confirmed; such a lane
+cannot wake itself) must be there once more than before; an old line proves nothing. Confirmed pause: status
+`paused` (remember `pausedFrom`), then, only when the agent is `working`, `sendKeys escape` once to stop the
+running turn (`ESCAPE_FAIL <key> <error>` when that fails; the pause stands). Confirmed resume: restore
+`pausedFrom` (default `working`) and reset `lastActivityAt`. Unconfirmed, a pane that is gone, or a delivery
+herdr refuses: keep the previous status, print `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED <key> <screen or error>`,
+exit 3. Freshness neither nudges nor posts for paused lanes.
 
 ## Monitors (`src/monitors.ts`, `src/heavy.ts`)
 
@@ -258,6 +263,8 @@ then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `p
   - quiet > postAfterMin and a report exists newer than lastPostedReportAt: run `hooks.threadReply`
     with the report text, print `POSTED <key>`; without any report print `NO-REPORT <key>` once per
     threshold crossing.
+  - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,
+    once per pause (counted in the lane's `pausedWork`); it stays paused and nothing is sent to it.
   - a lane whose pane is gone prints `LOST <key>` (once; recorded in history).
 - `dead-panes [--loop MIN]`: agent panes (from `agents()`) whose status is `unknown` or missing and
   whose screen tail matches any `deadPanePatterns` on two consecutive ticks -> `DEAD_PANE <pane>`.
@@ -308,7 +315,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
-`INBOUND`, `[REPORT]`, `PAUSED`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
+`INBOUND`, `[REPORT]`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 
 ## Tests
 
