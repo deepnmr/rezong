@@ -16,10 +16,10 @@
 ## dori 대비 범위 (의도된 차이)
 
 - 지원 런타임: herdr 전용(누마루가 herdr에 상태를 직접 보고). hc·omo-host 없음.
-- 포함: launch/adopt/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
+- 포함: launch/adopt/reopen/tell/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
   freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord),
   inbound telegram, transcribe 훅.
-- 미포함(로드맵): lessons, memory 노트, verify-pr, slack inbound/presence, supervision 예산,
+- 미포함(로드맵): lessons, memory 노트, verify-pr, slack inbound/presence, discord presence(온라인 표시 유지), supervision 예산,
   리드 하니스(up/duty/backlog/merge 게이트), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
 - 전달 경로 단순화: 텍스트 전달은 `herdr agent prompt --wait` 한 가지(화면 diff 재전송 없음).
 
@@ -43,6 +43,8 @@
   주의: bin 경로에 `./` 접두사가 있으면 npm 이 bin 을 제거한다(접두사 없이 적을 것).
 - slack/discord 실연동과 telegram inbound 실연동은 토큰 없이 단위시험만.
 - 로드맵(위 '미포함' 항목)과 hc 지원은 후속.
+- Discord 온라인 표시(R31-76)는 일부러 미뤘다. 지금은 REST 로 보내기만 하므로 봇이 오프라인으로 보인다. 켜 두려면
+  Gateway(WebSocket) 연결과 heartbeat 를 계속 유지해야 하니, Discord 받기를 만들 때 같은 연결로 함께 한다.
 - 2026.12.30-3: herdr 가 누마루 창에 `agent prompt` 를 거부(`agent_not_ready`)해 object-done·pause·resume·watch·freshness 의
   글이 레인에 닿지 않던 결함을 고침. 실제 herdr 에서 object-done 전달과 일하는 레인의 pause 를 확인. 목표가 없는 레인은
   resume 뒤 스스로 이어 가지 않으므로 리드가 말을 걸어야 한다.

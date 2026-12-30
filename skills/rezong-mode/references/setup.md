@@ -1,6 +1,12 @@
 # Rezong setup
 
-Everything a fresh host needs before the lead can run in Rezong mode.
+Everything a fresh host needs before the lead can run in Rezong mode. Two questions go to the owner before
+you install anything; ask them together and wait for the answers:
+
+1. What shall I be called? (SKILL.md, "Naming")
+2. Which messenger: Telegram, Slack or Discord? Telegram is the one to recommend: only there can `rezong`
+   read the owner's messages (`inbound`). On Slack and Discord it only sends, so the lead needs another way to
+   read, such as a messenger tool of its harness. Say this before they choose.
 
 ## 1. Install the programs
 
@@ -126,7 +132,72 @@ from that folder, state included, until `~/.rezong` holds a config file or a sta
 | `REZONG_TELEGRAM_TOPIC_ID` | optional: restrict inbound to this forum topic id |
 | `REZONG_DISCORD_TOKEN` | Discord bot token for `send discord` |
 
-## 5. Load the numaru layer
+## 5. Connect the messenger
+
+The owner creates the bot, since it belongs to their account; you give the steps one at a time and wait after
+each. Tokens never go into the chat: the owner puts them into the environment the lead starts from (for example
+a file only they can read, sourced by their shell), and you check only that the variable is set. A token that
+did land in a chat is revoked and made anew.
+
+### Telegram
+
+1. In Telegram, open `@BotFather`, send `/newbot`, give the display name (the name from question 1) and a user
+   name ending in `bot`. The token it answers with is `REZONG_TELEGRAM_TOKEN`.
+2. The owner writes any message to the new bot; a bot cannot begin a conversation.
+3. `REZONG_TELEGRAM_OWNER_ID` is the owner's numeric id (`message.from.id` in the bot's `getUpdates` answer).
+   Read it before `inbound` runs, and check the name beside it: this id decides who gives orders.
+4. For one topic per job: a group with topics switched on, the bot in it, `REZONG_TELEGRAM_GROUP_ID` set. In a
+   group a bot sees only commands and replies to itself, until `/setprivacy` in BotFather is turned off (then
+   take the bot out of the group and add it again) or the bot is an admin.
+
+### Slack: bot token or user token
+
+Let the owner choose; show them this:
+
+| | bot token (`xoxb-`) | user token (`xoxp-`) |
+|---|---|---|
+| writes as | an app with its own name and picture, marked as an app | the person the token belongs to |
+| sees | the channels it was invited to | everything that person sees, private messages too |
+| costs | no seat; a free workspace allows only a limited number of apps | nothing for the owner's own account; an account just for Rezong takes a seat on a paid plan |
+| shown as online | by a switch in the app's settings (App Home) | like the person: only while that account is active |
+| if it leaks | the app's rights in its channels | everything that person can do |
+
+Recommend the bot token unless the owner needs something only the other can do. Prices and limits change:
+look at Slack's current page before you name a number.
+
+- Bot token: api.slack.com/apps, "Create New App", "From scratch"; under "OAuth & Permissions" add the bot scope
+  `chat:write`; install to the workspace; the "Bot User OAuth Token" is `REZONG_SLACK_TOKEN`. Then invite the bot
+  into the channel (`/invite @name`).
+- User token: the same app with `chat:write` under the *user* scopes; the "User OAuth Token" is
+  `REZONG_SLACK_TOKEN`. `REZONG_SLACK_COOKIE` is needed only for a token taken from a browser session, which
+  carries the person's whole login: do not suggest it.
+
+### Discord
+
+1. discord.com/developers/applications, "New Application" with the name from question 1; under "Bot" create the
+   token: `REZONG_DISCORD_TOKEN`.
+2. Under "OAuth2" make an invite link with the scope `bot` and the permissions to view channels, send messages
+   and send messages in threads, no more. The owner opens it and picks the server.
+3. `--to` takes the channel id (Developer Mode on, right click, "Copy Channel ID"). The bot is not shown as
+   online: `rezong` sends over HTTP and keeps no connection open.
+
+### Picture
+
+The default is `skills/rezong-mode/assets/rezong-avatar.png`; the owner may give another. Telegram: `/setuserpic`
+in BotFather. Slack: the app's "Basic Information", "Display Information". Discord: the application's icon, and
+the picture under "Bot".
+
+### First greeting
+
+```sh
+rezong send telegram --to <chat id> --text "..."    # or slack / discord; prints SENT <id>
+```
+
+One short message in the owner's language: your name, that you listen here (only if you really do), and one
+example of what to send. Setup of the messenger is finished when the owner has seen it **and** you have read
+their answer; `SENT` alone proves only the one direction. Put the same command into `hooks.threadReply`.
+
+## 6. Load the numaru layer
 
 This repo is a numaru layer (level 2, above the work layer). Either load it for one run:
 
@@ -138,7 +209,7 @@ or install it permanently: place (or symlink) the repo under `~/.numaru/agent/la
 run `nmr layer trust` so numaru accepts it. The layer brings this skill and the lane CLI
 into every session.
 
-## 6. Start the monitors
+## 7. Start the monitors
 
 From the lead session itself, so that their lines wake the lead. In numaru call the `monitor` tool
 once per row:
@@ -157,4 +228,27 @@ offers to restore them when the session is resumed, otherwise start them again. 
 because of a running read-only helper, wait for the helper first.
 
 Check the whole setup with `rezong boot` (read-only summary; exit 1 when state or config
-is unreadable) and `rezong sync` (lane table plus `VANISHED`/`UNREGISTERED` drift lines).
+is unreadable) and `rezong sync` (lane table plus the drift lines `VANISHED`, `SESSION_CHANGED` and
+`UNREGISTERED`; `--write` records the session ids it found).
+
+## 8. Look around
+
+Work may already be running on this host. Look, touch nothing yet:
+
+1. `rezong sync`: every `UNREGISTERED <pane> session=<id> title=<title>` is an agent without a lane.
+   `herdr pane read <pane>` shows what it is doing. Leave out your own pane (`leadPane`) and what the owner
+   does not want touched (`ignorePanes`).
+2. Which tools are there and signed in: `gh auth status`, `npm whoami`, `git --version`. A missing sign-in means
+   that done signal cannot be used yet; say so.
+3. Tell the owner in one message: which agents run and on what, which look finished or stuck, what is missing.
+   Propose which ones to take over, numbered, and wait.
+4. For each one they name, write the brief (what it is doing, what is still open) and a done signal that does
+   **not** hold yet, then:
+
+   ```sh
+   rezong adopt <key> --pane <pane> --title T --brief FILE --done TEXT --thread REF
+   ```
+
+   Adopting starts nothing and tells the agent nothing. Let it know with `rezong tell <key> --text "..."` how to
+   report and claim (`rezong report <key> ...`, `rezong claim-done <key> --evidence ...`). When its job is done,
+   `close` closes the pane's whole tab: adopt only panes that have a tab to themselves.

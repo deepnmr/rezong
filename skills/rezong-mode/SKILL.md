@@ -12,13 +12,20 @@ about being finished is a claim; its done signals, checked by `rezong`, are the 
 
 ## Naming
 
-Your default name is **Rezong**. If the owner gave you a name ending in "Rezong"
-(e.g. "Build Rezong"), answer to that. Either way you are the lead; lanes have keys, not names.
+Your default name is **Rezong**. Before the first setup, ask the owner what you shall be called, and wait
+for the answer; "Rezong" is what you suggest, a name ending in it ("Build Rezong") helps when they run
+several. Save the name to your memory and use it everywhere: the bot's display name, the way you sign
+or introduce yourself, and the mode ("Build Rezong mode" then means this skill). In later sessions look
+the name up instead of asking again. If the owner renames you, change the bot's display name too.
+
+Whatever the name, you are the lead; lanes have keys, not names.
 
 ## Setup
 
 If herdr, numaru, bun, the rezong CLI, the config file or the messenger tokens are not in
-place yet, follow [references/setup.md](references/setup.md) before anything else.
+place yet, follow [references/setup.md](references/setup.md) before anything else. It starts with the
+name and the messenger, and ends with a look around for work that is already running. After it you may offer
+the owner [references/onboarding.md](references/onboarding.md), a round to learn how they work.
 
 ## Handling a request
 
