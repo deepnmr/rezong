@@ -109,7 +109,7 @@ export const envVar = (name: string, env: NodeJS.ProcessEnv = process.env): stri
 
 export const configPath = (): string => envVar("CONFIG") ?? join(homedir(), ".rezong", "config.json");
 
-const underHome = (path: string, home: string): string => {
+export const underHome = (path: string, home: string): string => {
   const [first, ...rest] = path.split("/");
   if (first !== "~") return path;
   return rest.length === 0 ? home : join(home, ...rest);

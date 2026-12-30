@@ -4,7 +4,7 @@ import { claimDone, closeLane, objectDone, watchTick, type FlowDeps } from "../s
 import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
 import { Registry, type Lane } from "../src/registry.ts";
-import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
+import { fakeClock, fakeRunner, MERGE_SHA, newWorld, withState, type World } from "./fakes.ts";
 
 const START = Date.parse("2026-01-01T00:00:00.000Z");
 
@@ -133,7 +133,7 @@ describe("closeLane", () => {
     const result = await closeLane(deps, "alpha", "shipped");
     expect(result.code).toBe(0);
     expect(result.lines.slice(0, 3)).toEqual([
-      "SIGNAL OK merged acme/tool#12 -> MERGED",
+      `SIGNAL OK merged acme/tool#12 -> MERGED ${MERGE_SHA}`,
       "SIGNAL OK file /tmp/present.txt -> present",
       "SIGNAL OK cmd bun test -> exit 0",
     ]);

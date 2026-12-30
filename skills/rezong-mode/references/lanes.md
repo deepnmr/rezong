@@ -98,16 +98,20 @@ such a lane cannot wake itself). Confirmed pause sets status `paused` (rememberi
 
 ## Done-signal grammar
 
-The `--done` text is signals joined by `" and "`. Syntax errors (unknown head, relative
-path, malformed repo ref) are refused at launch.
+The `--done` text is signals joined by `" and "`; put quotes around an " and " that belongs
+to a signal. Syntax errors are refused at launch.
 
 | form | verified by | example |
 |---|---|---|
-| `merged <owner>/<repo>#<n>` | `gh pr view` -> state MERGED | `merged acme/site#42` |
-| `closed <owner>/<repo>#<n>` | `gh issue view` -> state CLOSED | `closed acme/site#17` |
-| `published <name>@<version>` | `npm view` prints exactly the version | `published left-pad@1.3.0` |
-| `file <absolute path>` | the file exists | `file /tmp/report.pdf` |
-| `cmd <shell words...>` | `sh -c <text>` exits 0 | `cmd bun test` |
+| `merged <owner>/<repo>#<n>` or the pull request's address | `gh pr view` -> state MERGED; shows the merge commit | `merged acme/site#42` |
+| `closed <owner>/<repo>#<n>` or the issue's address | `gh issue view` -> state CLOSED | `closed https://github.com/acme/site/issues/17` |
+| `published <name>@<version>` | `npm view` prints exactly the version | `published @acme/site@1.3.0` |
+| `file <path> [sha256=<hex>] [json:<field>=<value> ...]` | the file exists and matches; relative paths start from the lane's folder | `file out/result.json json:failed=0` |
+| `url <address> [status] ["body pattern"]` | GET answers with the status (default 200) and a matching body | `url https://acme.dev/health 200 "ready"` |
+| `cmd <program> [argument ...]` | exits 0 within 2 minutes, run in the lane's folder | `cmd bun test` |
+
+`cmd` runs without a shell: for pipes, `&&`, variables or globs write
+`cmd sh -c '<command line>'`.
 
 Combined example: `--done "merged acme/site#42 and cmd bun test"`. Every check runs live
 on each verification; nothing is cached.

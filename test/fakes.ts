@@ -37,13 +37,22 @@ export type World = {
   keys: { pane: string; keys: string }[];
   /** gh pr/issue state by "owner/repo#n": "MERGED" | "OPEN" | "CLOSED". */
   refs: Record<string, string>;
+  /** The merge commit gh reports for a MERGED ref; null = none. */
+  mergeCommit: string | null;
+  /** The head commit gh reports for a pull request. */
+  headCommit: string;
   /** npm view answers by "name@version": the printed version or "" for a 404. */
   published: Record<string, string>;
-  /** sh -c exit codes by command text; absent = 1. */
-  commands: Record<string, number>;
+  /** Exit codes (or whole results) of every other program, by its argv joined with spaces; absent = 1. */
+  commands: Record<string, number | ExecResult>;
   calls: string[][];
+  /** The runner options of each call, in step with `calls`. */
+  options: { timeoutMs?: number; cwd?: string }[];
   nextPane: number;
 };
+
+export const MERGE_SHA = "a".repeat(40);
+export const HEAD_SHA = "b".repeat(40);
 
 export const newWorld = (): World => ({
   panes: [],
@@ -58,9 +67,12 @@ export const newWorld = (): World => ({
   runs: [],
   keys: [],
   refs: {},
+  mergeCommit: MERGE_SHA,
+  headCommit: HEAD_SHA,
   published: {},
   commands: {},
   calls: [],
+  options: [],
   nextPane: 9,
 });
 
@@ -77,8 +89,9 @@ const screenOf = (world: World, pane: string): string => {
 };
 
 export const fakeRunner = (world: World): Runner => {
-  return async (argv) => {
+  return async (argv, options) => {
     world.calls.push([...argv]);
+    world.options.push({ ...options });
     const [program, a, b] = argv;
     if (program === "herdr") {
       if (a === "pane" && b === "list") return ok({ panes: world.panes });
@@ -155,22 +168,15 @@ export const fakeRunner = (world: World): Runner => {
       const number = argv[3] ?? "";
       const state = world.refs[`${repo}#${number}`];
       if (!state) return { code: 1, out: "", err: "not found" };
-      const merged = state === "MERGED";
-      return {
-        code: 0,
-        out: JSON.stringify({ state, mergedAt: merged ? "2026-01-01T00:00:00Z" : null }),
-        err: "",
-      };
+      const mergeCommit = state === "MERGED" && world.mergeCommit !== null ? { oid: world.mergeCommit } : null;
+      return { code: 0, out: JSON.stringify({ state, mergeCommit, headRefOid: world.headCommit }), err: "" };
     }
     if (program === "npm") {
       const version = world.published[argv[2] ?? ""];
       return version ? { code: 0, out: `${version}\n`, err: "" } : { code: 1, out: "", err: "E404" };
     }
-    if (program === "sh" && argv[1] === "-c") {
-      const code = world.commands[argv[2] ?? ""] ?? 1;
-      return { code, out: "", err: "" };
-    }
-    return { code: 1, out: "", err: `fake runner: unknown program ${program}` };
+    const answer = world.commands[argv.join(" ")] ?? 1;
+    return typeof answer === "number" ? { code: answer, out: "", err: "" } : answer;
   };
 };
 

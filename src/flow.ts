@@ -2,8 +2,8 @@ import { fill, type RezongConfig } from "./config.ts";
 import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
 import { Registry, withStatus, type Lane } from "./registry.ts";
-import { parseDone, realExists, verify } from "./signals.ts";
-import type { Clock, Runner } from "./types.ts";
+import { parseDone, verify, type Check } from "./signals.ts";
+import type { Clock, Http, Runner } from "./types.ts";
 
 export type FlowDeps = {
   config: RezongConfig;
@@ -13,6 +13,7 @@ export type FlowDeps = {
   clock: Clock;
   run: Runner;
   exists?: (path: string) => Promise<boolean>;
+  http?: Http;
 };
 
 export type FlowResult = { lines: string[]; code: 0 | 1 | 2 };
@@ -88,7 +89,7 @@ export const objectDone = async (deps: FlowDeps, key: string, reason: string): P
 type CloseResult = FlowResult & {
   /** `skipped`: someone else changed the lane while its signals were being checked. */
   outcome: "closed" | "not-done" | "refused" | "skipped";
-  results: { signal: string; ok: boolean; detail: string }[];
+  results: Check[];
 };
 
 /**
@@ -103,15 +104,14 @@ export const closeLane = async (
 ): Promise<CloseResult> => {
   const lane = await deps.registry.read(key);
   if (!lane) return { lines: [`CLOSE_REFUSED ${key} unknown lane`], code: 1, outcome: "refused", results: [] };
-  const exists = deps.exists ?? realExists;
   const unchanged = (fresh: Lane): boolean => fresh.status === lane.status && fresh.claim?.at === lane.claim?.at;
-  const skipped = (lines: string[], results: CloseResult["results"]): CloseResult => ({
+  const skipped = (lines: string[], results: Check[]): CloseResult => ({
     lines: [...lines, `CLOSE_SKIPPED ${key} changed while its signals were checked`],
     code: 2,
     outcome: "skipped",
     results,
   });
-  const turnBack = async (lines: string[], results: CloseResult["results"], why?: string): Promise<CloseResult> => {
+  const turnBack = async (lines: string[], results: Check[], why?: string): Promise<CloseResult> => {
     const back = await deps.registry.update(key, (fresh) =>
       unchanged(fresh) ? withStatus(fresh, "not-done", why, iso(deps.clock.now())) : null,
     );
@@ -125,7 +125,12 @@ export const closeLane = async (
     return turnBack(lines, results, "done text unparsable");
   }
 
-  const results = await verify(parsed.signals, deps.run, exists);
+  const results = await verify(parsed.signals, {
+    run: deps.run,
+    cwd: lane.cwd,
+    ...(deps.exists ? { exists: deps.exists } : {}),
+    ...(deps.http ? { http: deps.http } : {}),
+  });
   const lines = results.map(
     (result) => `SIGNAL ${result.ok ? "OK" : "FAIL"} ${result.signal} -> ${result.detail}`,
   );

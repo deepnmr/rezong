@@ -140,12 +140,12 @@ test("invalid key, duplicate key, missing brief and bad done are each refused wi
   const badDone = await launchLane(deps, {
     ...baseInput(briefFile),
     key: "gamma",
-    done: "frobnicate stuff and file relative/path",
+    done: "frobnicate stuff and cmd a | b",
   });
   expect(badDone.code).toBe(1);
   expect(badDone.lines).toHaveLength(2);
   expect(badDone.lines[0]).toContain("unknown signal");
-  expect(badDone.lines[1]).toContain("absolute");
+  expect(badDone.lines[1]).toContain("needs a shell");
 });
 
 test("launch creates the tab, runs the agent and reaches STARTUP_OK when the goal is active", async () => {

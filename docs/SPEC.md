@@ -13,6 +13,8 @@ scratch against the herdr CLI and numaru session formats documented below.
 - Bun >= 1.5, TypeScript, no runtime dependencies.
 - External programs: `herdr` (sessions live in it), `gh` (merged/closed signals), `npm` (published signal),
   `nmr` (the default agent). All invoked as argv arrays, never shell strings.
+- The runner never throws for a program it cannot start: 127 = missing, 126 = not runnable, 124 = stopped after
+  its time limit together with everything it started.
 - Every module takes its process runner, clock and HTTP as arguments so tests run without processes,
   time or network (see `test/fakes.ts`).
 
@@ -118,19 +120,26 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
 
 ## Done signals (`src/signals.ts`)
 
-The lane's `done` text is a list of signals separated by `" and "`. Each signal is one of:
+The lane's `done` text is a list of signals separated by `" and "`, counted only outside quotes (`'…'`, `"…"`,
+`\x`) and brackets (`()`, `[]`, `{}`); an unclosed one is a syntax error (`src/words.ts`). Quotes group words as
+in a shell and are not part of them. Each signal is one of:
 
 | form | verified by |
 |---|---|
-| `merged <owner>/<repo>#<n>` | `gh pr view <n> --repo <owner>/<repo> --json state,mergedAt` -> state MERGED |
-| `closed <owner>/<repo>#<n>` | `gh issue view <n> --repo <owner>/<repo> --json state` -> state CLOSED |
-| `published <name>@<version>` | `npm view <name>@<version> version` -> prints exactly the version |
-| `file <absolute path>` | the file exists |
-| `cmd <shell words...>` | `sh -c <text>` exits 0 |
+| `merged <owner>/<repo>#<n>` or `merged https://github.com/<owner>/<repo>/pull/<n>` | `gh pr view <n> --repo <owner>/<repo> --json state,mergeCommit,headRefOid` -> state MERGED with a merge commit; the detail is `MERGED <sha>` |
+| `closed <owner>/<repo>#<n>` or `closed https://github.com/<owner>/<repo>/issues/<n>` | `gh issue view <n> --repo <owner>/<repo> --json state` -> state CLOSED |
+| `published <name>@<version>`, name also `@scope/name` | `npm view <name>@<version> version` -> prints exactly the version |
+| `file <path> [sha256=<hex>] [json:<field>=<value> ...]` | the file exists, has that checksum, and each JSON field (dots for depth, numbers for list places) has that value; a relative path starts from the lane's `cwd`, `~` is the home folder |
+| `url <http(s) address> [status] ["body pattern"]` | GET answers with the status (default 200) and the body matches the regular expression; no connection is a failed check |
+| `cmd <program> [argument ...]` | the argv, run without a shell in the lane's `cwd`, exits 0 within 120 s |
 
-`parseDone(text)` returns the signals or the list of syntax errors (unknown head, relative path,
-malformed repo ref). `verify(signals, runner)` runs every check live and returns
-`{signal, ok, detail}[]`; nothing is cached.
+What only a shell acts on in an unquoted `cmd` (pipes, redirections, `&&`, variables, globs, `~`, `A=1` in front)
+is a syntax error that points to `cmd sh -c '<command line>'`. A failed `cmd` shows its exit code and the last
+300 characters of its output. `gh`, `npm` and `url` have 60 s.
+
+`parseDone(text)` returns the signals or the list of syntax errors. `verify(signals, {run, cwd, exists?, http?,
+home?})` runs every check live and returns `{signal, ok, detail, head?}[]` (`head`: the last commit of a merged
+pull request); nothing is cached, and a check that throws is a failed check.
 
 ## Launch (`src/launch.ts`)
 
