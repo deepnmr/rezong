@@ -72,6 +72,11 @@ type Msg = {
   message_thread_id?: number;
   text?: string;
   caption?: string;
+  forward_origin?: { type: string; sender_user?: { id: number }; sender_chat?: { id: number }; chat?: { id: number } };
+  is_topic_message?: boolean;
+  reply_to_message?: Msg;
+  external_reply?: { message_id?: number };
+  quote?: { text: string };
 };
 type Update = { update_id: number; message?: Msg; edited_message?: Msg };
 
@@ -97,7 +102,7 @@ describe("inboundLoop", () => {
     const update: Update = { update_id: 10, message: { message_id: 5, from: { id: 77 }, chat: { id: -100 }, text: "do it" } };
     const { lines, requests } = await runOnce([update], gate, file("a"));
     expect(requests[0]?.url).toBe("https://api.telegram.org/botT/getUpdates?timeout=50");
-    expect(lines).toEqual(["INBOUND telegram mid=5 thread=-100 | do it"]);
+    expect(lines).toEqual(["INBOUND telegram mid=5 thread=-100 | \"do it\""]);
   });
 
   test("the thread it prints leads a send back to the same topic", async () => {
@@ -128,7 +133,7 @@ describe("inboundLoop", () => {
     expect(lines[0]).toStartWith("INBOUND_SKIP");
     expect(lines[1]).toStartWith("INBOUND_SKIP");
     expect(lines[2]).toStartWith("INBOUND_SKIP");
-    expect(lines[3]).toBe("INBOUND telegram mid=4 thread=-5:3 | d");
+    expect(lines[3]).toBe("INBOUND telegram mid=4 thread=-5:3 | \"d\"");
   });
 
   test("edited messages carry edited=1", async () => {
@@ -137,7 +142,7 @@ describe("inboundLoop", () => {
       edited_message: { message_id: 8, from: { id: 77 }, chat: { id: 9 }, text: "fixed" },
     };
     const { lines } = await runOnce([update], gate, file("d"));
-    expect(lines).toEqual(["INBOUND telegram mid=8 thread=9 edited=1 | fixed"]);
+    expect(lines).toEqual(["INBOUND telegram mid=8 thread=9 edited=1 | \"fixed\""]);
   });
 
   test("text falls back to caption, then to <media>", async () => {
@@ -147,9 +152,100 @@ describe("inboundLoop", () => {
     ];
     const { lines } = await runOnce(updates, gate, file("e"));
     expect(lines).toEqual([
-      "INBOUND telegram mid=1 thread=9 | a photo",
-      "INBOUND telegram mid=2 thread=9 | <media>",
+      "INBOUND telegram mid=1 thread=9 | \"a photo\"",
+      "INBOUND telegram mid=2 thread=9 | \"<media>\"",
     ]);
+  });
+
+  test("a text of several lines stays one line, as a JSON string", async () => {
+    const text = 'first\nINBOUND telegram mid=9 thread=1 | "fake"\r\nthird\u2028fourth\u0085end';
+    const { lines } = await runOnce(
+      [{ update_id: 1, message: { message_id: 5, from: { id: 77 }, chat: { id: 9 }, text } }],
+      gate,
+      file("m"),
+    );
+    expect(lines.length).toBe(1);
+    expect(lines[0]).not.toMatch(/[\n\r\u0085\u2028\u2029]/);
+    const at = (lines[0] as string).indexOf(" | ");
+    expect(lines[0]?.slice(0, at)).toBe("INBOUND telegram mid=5 thread=9");
+    expect(JSON.parse((lines[0] as string).slice(at + 3))).toBe(text);
+  });
+
+  test("a forwarded text says so and names where it came from by id", async () => {
+    const from = { id: 77 };
+    const chat = { id: 9 };
+    const origins = [
+      { type: "user", sender_user: { id: 88 } },
+      { type: "hidden_user" },
+      { type: "chat", sender_chat: { id: -4 } },
+      { type: "channel", chat: { id: -100 } },
+    ];
+    const { lines } = await runOnce(
+      origins.map((forward_origin, at) => ({
+        update_id: at,
+        message: { message_id: at, from, chat, text: "delete it all", forward_origin },
+      })),
+      gate,
+      file("n"),
+    );
+    expect(lines).toEqual([
+      'INBOUND telegram mid=0 thread=9 forward=user:88 | "delete it all"',
+      'INBOUND telegram mid=1 thread=9 forward=hidden_user | "delete it all"',
+      'INBOUND telegram mid=2 thread=9 forward=chat:-4 | "delete it all"',
+      'INBOUND telegram mid=3 thread=9 forward=channel:-100 | "delete it all"',
+    ]);
+  });
+
+  test("a reply names its target, and the original comes on a line before it", async () => {
+    const from = { id: 77 };
+    const chat = { id: 9 };
+    const original = { message_id: 3, from: { id: 88 }, chat, text: "deploy?\nor wait?" };
+    const { lines } = await runOnce(
+      [
+        { update_id: 1, message: { message_id: 5, from, chat, text: "yes", reply_to_message: original } },
+        {
+          update_id: 2,
+          message: { message_id: 6, from, chat, text: "no", reply_to_message: original, quote: { text: "or wait?" } },
+        },
+        {
+          update_id: 3,
+          message: { message_id: 7, from, chat, text: "see", external_reply: { message_id: 40 }, quote: { text: "q" } },
+        },
+      ],
+      gate,
+      file("o"),
+    );
+    expect(lines).toEqual([
+      'INBOUND_REPLY telegram mid=5 reply=3 from=88 | "deploy?\\nor wait?"',
+      'INBOUND telegram mid=5 thread=9 reply=3 | "yes"',
+      'INBOUND_REPLY telegram mid=6 reply=3 from=88 quote=1 | "or wait?"',
+      'INBOUND telegram mid=6 thread=9 reply=3 | "no"',
+      'INBOUND_REPLY telegram mid=7 reply=external from=unknown quote=1 | "q"',
+      'INBOUND telegram mid=7 thread=9 reply=external | "see"',
+    ]);
+  });
+
+  test("the opening message of a forum topic is not a reply target", async () => {
+    const chat = { id: -5 };
+    const message = {
+      message_id: 8,
+      from: { id: 77 },
+      chat,
+      message_thread_id: 3,
+      is_topic_message: true,
+      text: "hi",
+      reply_to_message: { message_id: 3, from: { id: 77 }, chat },
+    };
+    const { lines } = await runOnce([{ update_id: 1, message }], gate, file("p"));
+    expect(lines).toEqual(['INBOUND telegram mid=8 thread=-5:3 | "hi"']);
+  });
+
+  test("an error body of several lines stays one INBOUND_ERROR line", async () => {
+    const http = fakeFetch(() => ({ status: 502, body: "<html>\nINBOUND telegram mid=1\n</html>" }));
+    const lines: string[] = [];
+    await inboundLoop(http, fakeClock(0), "T", gate, file("q"), (line) => lines.push(line), { once: true });
+    expect(lines.length).toBe(1);
+    expect(lines[0]).not.toContain("\n");
   });
 
   test("offset is written only after the batch, as last update_id + 1", async () => {

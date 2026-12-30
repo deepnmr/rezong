@@ -10,6 +10,13 @@ type TgMessage = {
   message_thread_id?: number;
   text?: string;
   caption?: string;
+  forward_origin?: { type: string; sender_user?: { id: number }; sender_chat?: { id: number }; chat?: { id: number } };
+  is_topic_message?: boolean;
+  reply_to_message?: TgMessage;
+  /** Set instead of `reply_to_message` when the original is in another chat or topic. */
+  external_reply?: object;
+  /** The part of the original the sender marked. */
+  quote?: { text: string };
 };
 
 type TgUpdate = { update_id: number; message?: TgMessage; edited_message?: TgMessage };
@@ -84,11 +91,59 @@ const gateReason = (gate: TgGate, message: TgMessage): string | undefined => {
   return undefined;
 };
 
+/** A text as a JSON string without any character that some reader takes for a line end. */
+const oneLine = (text: string): string =>
+  JSON.stringify(text).replace(
+    /[\u007f-\u009f\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
+const textOf = (message: TgMessage): string => message.text ?? message.caption ?? "<media>";
+
+/** Where a forwarded text came from, by id only: names are chosen by strangers. */
+const forwardOf = (message: TgMessage): string => {
+  const origin = message.forward_origin;
+  if (origin === undefined) return "";
+  const id = origin.sender_user?.id ?? origin.sender_chat?.id ?? origin.chat?.id;
+  return ` forward=${origin.type}${id === undefined ? "" : `:${id}`}`;
+};
+
+type Reply = { target: string; from: string; text: string; quoted: boolean };
+
+const replyOf = (message: TgMessage): Reply | undefined => {
+  const original = message.reply_to_message;
+  const quote = message.quote?.text;
+  if (original !== undefined) {
+    // Telegram marks every message of a forum topic as a reply to the topic's opening message.
+    if (message.is_topic_message === true && original.message_id === message.message_thread_id) return undefined;
+    return {
+      target: String(original.message_id),
+      from: String(original.from?.id ?? "unknown"),
+      text: quote ?? textOf(original),
+      quoted: quote !== undefined,
+    };
+  }
+  if (message.external_reply === undefined) return undefined;
+  return { target: "external", from: "unknown", text: quote ?? "<unavailable>", quoted: quote !== undefined };
+};
+
+/** The lines for one message of the owner: the original it replies to, if any, then the message. */
+const inboundLines = (message: TgMessage, edited: boolean): string[] => {
+  const mid = `telegram mid=${message.message_id}`;
+  const topic = message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`;
+  const reply = replyOf(message);
+  const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${reply ? ` reply=${reply.target}` : ""}`;
+  const line = `INBOUND ${mid} thread=${message.chat.id}${topic}${marks} | ${oneLine(textOf(message))}`;
+  if (reply === undefined) return [line];
+  const quoted = reply.quoted ? " quote=1" : "";
+  return [`INBOUND_REPLY ${mid} reply=${reply.target} from=${reply.from}${quoted} | ${oneLine(reply.text)}`, line];
+};
+
 /**
- * Long-polls `getUpdates` (timeout 50 s), printing `INBOUND` for gated-in messages and
- * `INBOUND_SKIP <reason>` for the rest. The offset is persisted to `offsetFile` only after a
- * batch is processed, so delivery is at-least-once. Poll errors print `INBOUND_ERROR` and the
- * loop sleeps 5 s and continues (with `once` it returns).
+ * Long-polls `getUpdates` (timeout 50 s), printing `INBOUND` (after `INBOUND_REPLY` when it is a
+ * reply) for gated-in messages and `INBOUND_SKIP <reason>` for the rest. The offset is persisted to
+ * `offsetFile` only after a batch is processed, so delivery is at-least-once. Poll errors print
+ * `INBOUND_ERROR` and the loop sleeps 5 s and continues (with `once` it returns).
  */
 export const inboundLoop = async (
   http: Http,
@@ -112,7 +167,8 @@ export const inboundLoop = async (
         throw new MessengerError(`telegram getUpdates: ${json.description ?? "unknown error"}`);
       updates = json.result;
     } catch (error) {
-      print(`INBOUND_ERROR ${error instanceof Error ? error.message : String(error)}`);
+      const reason = error instanceof Error ? error.message : String(error);
+      print(`INBOUND_ERROR ${reason.replace(/\s+/g, " ")}`);
       if (options.once) return;
       await clock.sleep(5000);
       continue;
@@ -128,13 +184,7 @@ export const inboundLoop = async (
         print(`INBOUND_SKIP ${reason}`);
         continue;
       }
-      const edited = update.message === undefined;
-      const thread =
-        message.message_thread_id === undefined
-          ? String(message.chat.id)
-          : `${message.chat.id}:${message.message_thread_id}`;
-      const text = message.text ?? message.caption ?? "<media>";
-      print(`INBOUND telegram mid=${message.message_id} thread=${thread}${edited ? " edited=1" : ""} | ${text}`);
+      for (const line of inboundLines(message, update.message === undefined)) print(line);
     }
     const last = updates[updates.length - 1];
     if (last) {

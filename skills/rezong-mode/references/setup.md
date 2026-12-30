@@ -143,7 +143,7 @@ monitor op="command" title="rezong watch"      command="rezong watch"           
 monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNP]"
 monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DU]"
 monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^HOST_GUARD"
-monitor op="command" title="rezong inbound"    command="rezong inbound telegram --loop" pattern="^INBOUND[ _][tE]"
+monitor op="command" title="rezong inbound"    command="rezong inbound telegram --loop" pattern="^INBOUND[ _][tER]"
 ```
 
 The last one only when Telegram is the messenger. In a herdr pane of their own the commands run just

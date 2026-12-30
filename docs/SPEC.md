@@ -323,8 +323,13 @@ API error string. Errors never show the bot token of a Telegram address.
   long-polls `getUpdates` (timeout 50 s) with the offset persisted at `<stateDir>/telegram-offset`
   after processing (at-least-once); only messages whose `from.id` equals `REZONG_TELEGRAM_OWNER_ID`
   (and, when set, whose chat is `REZONG_TELEGRAM_GROUP_ID` / topic `REZONG_TELEGRAM_TOPIC_ID`) print
-  `INBOUND telegram mid=<id> thread=<chat[:topic]> | <text>`; others print `INBOUND_SKIP <reason>`.
-  Edited messages print with `edited=1`.
+  `INBOUND telegram mid=<id> thread=<chat[:topic]>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>] |
+  <text>`; others print `INBOUND_SKIP <reason>`. `<text>` is always one JSON string (`"<media>"` when
+  the message has none), so a message is one line however many lines it holds. `forward=` marks a
+  forwarded text with the origin's type (`user`, `hidden_user`, `chat`, `channel`) and id. A reply is
+  preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1] | <original>`,
+  the original as a JSON string, or only the part the owner marked (`quote=1`); `reply=external` means
+  the original is in another chat (without a marked part its text is `"<unavailable>"`). The opening message of a forum topic does not count as an original.
 - `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?})`; a
   thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
   carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header
@@ -352,7 +357,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
-`INBOUND`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
+`INBOUND`, `INBOUND_*`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 
 ## Tests
 

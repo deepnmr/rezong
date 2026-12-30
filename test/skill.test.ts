@@ -21,7 +21,7 @@ describe("the monitors the lead starts", () => {
     "dead-panes": { wakes: ["DEAD_PANE w:p1", "UNKNOWN_PANE w:p1"], silent: [] },
     guard: { wakes: ["HOST_GUARD ALERT load1 200>150", "HOST_GUARD CLEAR"], silent: ["COMPUTE_BUSY", "COMPUTE_READY"] },
     inbound: {
-      wakes: ["INBOUND telegram mid=1 thread=1 | hi", "INBOUND_ERROR telegram: x"],
+      wakes: ["INBOUND_REPLY telegram mid=2 reply=1 from=7 | \"a\"", 'INBOUND telegram mid=2 thread=1 reply=1 | "hi"', "INBOUND_ERROR telegram: x"],
       silent: ["INBOUND_SKIP from 1 is not owner"],
     },
   };
