@@ -149,8 +149,12 @@ pull request); nothing is cached, and a check that throws is a failed check.
 2. Assemble the lane brief at `<stateDir>/lanes/<key>.brief.md`: the owner's brief verbatim, then a
    footer block that tells the lane its key, thread, done signals, how to report
    (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
-   (`rezong claim-done <key> --evidence ...`), and that the lead pane is `leadPane`. The footer names the
+   (`rezong claim-done <key> --evidence ...`), how a claim is settled (check the signals yourself first, rest
+   `closeAfterMin` minutes after it, fix and claim again after an objection or a failed check, unpushed work is
+   turned back, a git worktree carries the lane's name), and that the lead pane is `leadPane`. The footer names the
    absolute CLI (`bun <abs cli.ts>`), and the env already carries `REZONG_CONFIG`/`REZONG_STATE_DIR`.
+   The lane's `cwd` is `--cwd` (or `defaultCwd`) made absolute, with `~` and links resolved: numaru names the
+   session folder after that path.
 3. Prompt text: `<launchKeywords>. You are the <key> lane. Your job is written in
    <absolute assembled brief path>: read all of it, then carry it out.`
 4. `--dry-run` prints the assembled brief and the argv and stops.
@@ -161,6 +165,8 @@ pull request); nothing is cached, and a check that throws is a failed check.
    - the lane claimed done (registry `claim` set) -> `STARTUP_DONE <key>` (exit 0);
    - pane vanished and no claim -> `STARTUP_ERROR <key>: pane gone` (exit 3);
    - agent status `idle|working|blocked` AND the numaru goal for this lane is active -> `STARTUP_OK <key> <pane>` (exit 0);
+   - the agent is not `working` and one of the last 20 screen lines names a known start failure (missing module or
+     command, no or bad key, usage limit, unknown model) -> `STARTUP_ERROR <key>: <that line>` (exit 3) at once;
    - timeout with ready status but no goal -> `STARTUP_NO_GOAL ... last lines: <screen tail>` (exit 3);
    - timeout otherwise -> `STARTUP_UNCONFIRMED (<status>) ... last lines: ...` (exit 3).
    Every outcome is also printed as `LAUNCHED <key> pane=<p> tab=<t>` first.

@@ -1,9 +1,10 @@
 // Lane launch and adopt, per docs/SPEC.md "Launch".
 
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdir, realpath, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { configPath, fill, type RezongConfig } from "./config.ts";
+import { configPath, fill, underHome, type RezongConfig } from "./config.ts";
 import type { Herdr } from "./herdr.ts";
 import { Registry, validKey, type Lane } from "./registry.ts";
 import { parseDone } from "./signals.ts";
@@ -40,7 +41,9 @@ export const assembleBrief = (
     `Tell the lead about progress and problems: ${cli} report ${input.key} --kind milestone|blocker|question|halted|done --text "..."`,
     `Write down every step you finish: ${cli} checkpoint ${input.key} --step <id> --result <text> --evidence <path-or-url>`,
     `After a restart, ${cli} checkpoints ${input.key} shows what is already done: whatever it lists as pushed, sent or published must not happen twice.`,
-    `Once all signals hold, say so with: ${cli} claim-done ${input.key} --evidence "..."`,
+    `Before you claim, check every signal yourself. Once all of them hold, say so with: ${cli} claim-done ${input.key} --evidence "..."`,
+    `Then rest for ${deps.config.closeAfterMin} minutes and start nothing new: the lane is closed after that. An objection or a failed check arrives here as a message; fix what it names and claim again, which starts the ${deps.config.closeAfterMin} minutes anew.`,
+    `Work that is not pushed is turned back: tracked files with changes, or commits no remote has. If you make a git worktree, name it ${input.key} (its folder or its branch): it is checked before closing and removed after.`,
   ];
   if (deps.config.leadPane !== "") lines.push("", `The lead pane is ${deps.config.leadPane}.`);
   lines.push(FOOTER_END);
@@ -90,6 +93,28 @@ const validate = async (
 
 const READY = new Set(["idle", "working", "blocked"]);
 
+const START_FAILURES = [
+  /cannot find (module|package)|module not found/i,
+  /command not found|: not found$/i,
+  /\b(no|missing|invalid|incorrect) (api key|credentials)\b|\bapi[ _-]?key\b.{0,40}\b(missing|not found|not set|required|invalid)\b/i,
+  /\bnot logged in\b|\bauthentication[ _](failed|error)\b/i,
+  /\blimit\b.{0,40}\b(reached|exceeded)\b|\b(hit|reached|exceeded) (your|the)\b.{0,30}\blimit\b|quota exceeded|insufficient_quota/i,
+  /\b(unknown|no such|invalid) model\b|\bmodel\b.{0,80}\b(not found|does not exist|not available|not supported)\b/i,
+];
+
+/** The screen line that says why the agent did not start, leaving out the typed command with its prompt. */
+const startFailure = (screen: string, key: string): string | undefined =>
+  screen
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => !line.includes(`You are the ${key} lane`) && START_FAILURES.some((known) => known.test(line)));
+
+/** The folder as the agent itself will name it: absolute and without links, which its session folder is named after. */
+const laneFolder = async (path: string): Promise<string> => {
+  const absolute = resolve(underHome(path, homedir()));
+  return realpath(absolute).catch(() => absolute);
+};
+
 export const launchLane = async (
   deps: LaunchDeps,
   input: LaunchInput,
@@ -99,7 +124,7 @@ export const launchLane = async (
   if ("errors" in checked) return { lines: checked.errors, code: 1 };
 
   const launchStartMs = clock.now();
-  const cwd = input.cwd ?? config.defaultCwd;
+  const cwd = await laneFolder(input.cwd ?? config.defaultCwd);
   const model = input.model ?? config.defaultModel;
   const assembled = assembleBrief(deps, {
     key: input.key,
@@ -171,6 +196,14 @@ export const launchLane = async (
     ) {
       lines.push(`STARTUP_OK ${input.key} ${paneId}`);
       return { lines, code: 0 };
+    }
+    // A working agent may well read or print such words; one that failed to start is not working.
+    if (status !== "working") {
+      const failure = startFailure(await herdr.read(paneId, 20), input.key);
+      if (failure !== undefined) {
+        lines.push(`STARTUP_ERROR ${input.key}: ${failure}`);
+        return { lines, code: 3 };
+      }
     }
     if (clock.now() - launchStartMs >= totalMs) break;
   }

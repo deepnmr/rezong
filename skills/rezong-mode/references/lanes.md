@@ -23,7 +23,8 @@ rezong launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M
   brief file, done-syntax errors, or a pane-less host (unless herdr answers).
 - `--thread` is the messenger thread ref, opaque to rezong; set it so reports and the done
   hook land in the right thread.
-- `--model` defaults to `defaultModel`, `--cwd` to `defaultCwd`.
+- `--model` defaults to `defaultModel`, `--cwd` to `defaultCwd`; a relative `--cwd` starts
+  from where you call `launch`.
 - `--dry-run` prints the assembled brief and the agent argv, then stops - use it to review.
 
 ### The assembled brief footer
@@ -31,7 +32,9 @@ rezong launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M
 The owner's brief is copied verbatim to `<stateDir>/lanes/<key>.brief.md`, then a footer
 block tells the lane: its key and thread, the done signals, how to report
 (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
-(`rezong claim-done <key> --evidence ...`), and that the lead pane is `leadPane`. The
+(`rezong claim-done <key> --evidence ...`), how a claim is settled (check the signals
+first, rest until the close, claim again after an objection, push everything, name a git
+worktree after the lane), and that the lead pane is `leadPane`. The
 footer names the absolute CLI (`bun <abs cli.ts>`), and the lane's env already carries
 `REZONG_CONFIG`/`REZONG_STATE_DIR`. The prompt sent to the agent is:
 `<launchKeywords>. You are the <key> lane. Your job is written in
@@ -49,6 +52,7 @@ after 15 s) until `startupWaitSeconds`:
 | `STARTUP_NO_GOAL ... last lines: <tail>` | 3 | agent ready but no active goal before timeout | read the tail; prompt the lane to set its goal or relaunch |
 | `STARTUP_UNCONFIRMED (<status>) ... last lines: <tail>` | 3 | timeout without a ready status | read the tail; investigate the pane, relaunch if dead |
 | `STARTUP_ERROR <key>: pane gone` | 3 | the pane vanished with no claim | relaunch; tell the owner if it repeats |
+| `STARTUP_ERROR <key>: <screen line>` | 3 | the screen names a known failure: missing module or command, key, usage limit, model | fix that cause (or tell the owner), then relaunch |
 
 ### Adopt
 

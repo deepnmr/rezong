@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { configPath, type RezongConfig } from "../src/config.ts";
@@ -44,8 +45,14 @@ const setup = (over: Partial<RezongConfig> = {}, clockOver?: Clock): Setup => {
   return { world, config, registry, clock, deps, briefFile, stateDir: config.stateDir };
 };
 
-const writeLaneSession = (config: RezongConfig, key: string, atMs: number, goalActive: boolean): void => {
-  const dir = sessionDirFor(config.sessionsDir, config.defaultCwd);
+const writeLaneSession = (
+  config: RezongConfig,
+  key: string,
+  atMs: number,
+  goalActive: boolean,
+  cwd = config.defaultCwd,
+): void => {
+  const dir = sessionDirFor(config.sessionsDir, cwd);
   mkdirSync(dir, { recursive: true });
   const name = `${new Date(atMs).toISOString().replaceAll(":", "-").replaceAll(".", "-")}_${UUID}.jsonl`;
   const lines = [
@@ -176,6 +183,77 @@ test("launch creates the tab, runs the agent and reaches STARTUP_OK when the goa
   expect(lane?.thread).toBe("C1:9");
   expect(lane?.brief).toBe(resolve(join(config.stateDir, "lanes", "alpha.brief.md")));
   expect(await Bun.file(lane?.brief ?? "").text()).toContain("<!-- rezong footer end -->");
+});
+
+test("a relative --cwd becomes absolute, so the goal is found in the session folder", async () => {
+  const { deps, world, config, registry, briefFile } = setup();
+  const here = realpathSync(".");
+  writeLaneSession(config, "alpha", START_MS, true, here);
+  const { lines } = await launchLane(deps, { ...baseInput(briefFile), cwd: "." });
+  expect(lines[1]).toBe("STARTUP_OK alpha w:p9");
+  expect(world.tabsCreated[0]?.cwd).toBe(here);
+  expect((await registry.read("alpha"))?.cwd).toBe(here);
+});
+
+test("--cwd follows a link to the folder the agent will report, and knows ~", async () => {
+  const { deps, registry, briefFile, stateDir } = setup({ startupWaitSeconds: 0 });
+  mkdirSync(join(stateDir, "real"), { recursive: true });
+  symlinkSync(join(stateDir, "real"), join(stateDir, "link"));
+  await launchLane(deps, { ...baseInput(briefFile), cwd: join(stateDir, "link") });
+  expect((await registry.read("alpha"))?.cwd).toBe(realpathSync(join(stateDir, "real")));
+  await launchLane(deps, { ...baseInput(briefFile), key: "beta", cwd: "~/no-such-folder" });
+  expect((await registry.read("beta"))?.cwd).toBe(join(homedir(), "no-such-folder"));
+});
+
+const withStatus = (state: Setup, status: string): LaunchDeps => ({
+  ...state.deps,
+  clock: {
+    now: state.clock.now,
+    sleep: async (ms) => {
+      state.clock.advance(ms);
+      for (const pane of state.world.panes) pane.agent_status = status;
+    },
+  },
+});
+
+test("a known start failure on the screen is STARTUP_ERROR at the first look", async () => {
+  for (const message of [
+    "error: Cannot find module '@acme/x' from '/a/b.ts'",
+    "No API key found for anthropic.",
+    "You've hit your usage limit, resets 3pm",
+    "Error: model anthropic/nope not found",
+    "zsh: command not found: nmr",
+  ]) {
+    const state = setup();
+    state.world.screens["w:p9"] = [`$ nmr --model m 'ulw'\n${message}\n$`];
+    const { lines, code } = await launchLane(withStatus(state, "idle"), baseInput(state.briefFile));
+    expect(code).toBe(3);
+    expect(lines[1]).toBe(`STARTUP_ERROR alpha: ${message}`);
+    expect(state.clock.now() - START_MS).toBe(15_000);
+  }
+});
+
+test("such words do not fail a lane that is working or has its goal", async () => {
+  const busy = setup({ startupWaitSeconds: 30 });
+  busy.world.screens["w:p9"] = ["reading: rate limit exceeded"];
+  const working = await launchLane(withStatus(busy, "working"), baseInput(busy.briefFile));
+  expect(working.lines[1]).toStartWith("STARTUP_NO_GOAL");
+
+  const started = setup();
+  started.world.screens["w:p9"] = ["reading: rate limit exceeded"];
+  writeLaneSession(started.config, "alpha", START_MS, true);
+  const ok = await launchLane(withStatus(started, "idle"), baseInput(started.briefFile));
+  expect(ok.lines[1]).toBe("STARTUP_OK alpha w:p9");
+});
+
+test("the footer tells the lane how a claim is settled", async () => {
+  const { deps, briefFile } = setup({ closeAfterMin: 7 });
+  const brief = (await launchLane(deps, { ...baseInput(briefFile), dryRun: true })).lines[0] as string;
+  expect(brief).toContain("check every signal yourself");
+  expect(brief).toContain("rest for 7 minutes");
+  expect(brief).toContain("claim again");
+  expect(brief).toContain("not pushed");
+  expect(brief).toContain("name it alpha");
 });
 
 test("a claim recorded before readiness yields STARTUP_DONE", async () => {
