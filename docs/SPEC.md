@@ -85,7 +85,7 @@ type Lane = {
   pausedFrom?: "working" | "not-done";
   claim?: { at: string; evidence: string };
   objection?: { at: string; reason: string };
-  lastActivityAt: number;                           // ms; set by launch, report, nudge delivery
+  lastActivityAt: number;                           // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number; lastPostedReportAt?: number;
   claimAnnounced?: boolean;                         // watch has announced the current claim
   pausedWork?: number;                              // freshness ticks in a row that saw it work while paused
@@ -264,9 +264,10 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
 - `freshness [--loop MIN]` (one tick without `--loop`): for each lane with status `working` or
   `not-done`, skip panes in `ignorePanes`/foreign `workspaces`; a pane whose agent is `working` counts
   as activity (`lastActivityAt` = now). Nudging and posting run on separate clocks. With
-  quiet = now - max(lastActivityAt, last report time):
-  - quiet > nudgeAfterMin and > nudgeAfterMin since lastNudgeAt: prompt the lane
-    ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`, record (also when unconfirmed).
+  active = max(lastActivityAt, last report time, last status change in `history`) and quiet = now - active:
+  - quiet > nudgeAfterMin and not nudged since `active` (one nudge per silence): prompt the lane
+    ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`,
+    record (also when unconfirmed).
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
   - the last report is older than postAfterMin and newer than lastPostedReportAt, whether or not the
     agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the

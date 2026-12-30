@@ -82,6 +82,47 @@ describe("freshness", () => {
     expect(await freshnessTick(deps)).toEqual([]);
   });
 
+  test("one silence gets one nudge; a sign of life starts the next silence", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane());
+    const sweep = async (minutes: number): Promise<number> => {
+      const before = world.prompts.length;
+      for (let minute = 0; minute < minutes; minute += 5) {
+        clock.advance(5 * MIN);
+        await freshnessTick(deps);
+      }
+      return world.prompts.length - before;
+    };
+    expect(await sweep(120)).toBe(1);
+
+    await deps.journal.report("alpha", "milestone", "back", clock.now());
+    expect(await sweep(120)).toBe(1);
+
+    const pane = world.panes[0];
+    if (pane) pane.agent_status = "working";
+    expect(await sweep(30)).toBe(0);
+    if (pane) pane.agent_status = "idle";
+    expect(await sweep(120)).toBe(1);
+  });
+
+  test("a lane sent back by a failed done check is nudged again when it stays quiet", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane({ lastNudgeAt: T0 + 16 * MIN }));
+    clock.advance(60 * MIN);
+    expect((await freshnessTick(deps)).filter((line) => line.startsWith("NUDGED"))).toEqual([]);
+
+    const at = new Date(clock.now()).toISOString();
+    await deps.registry.write(
+      makeLane({ lastNudgeAt: T0 + 16 * MIN, status: "not-done", history: [{ at, status: "not-done" }] }),
+    );
+    clock.advance(10 * MIN);
+    expect(await freshnessTick(deps)).not.toContain("NUDGED alpha delivery=delivered");
+    clock.advance(6 * MIN);
+    expect(await freshnessTick(deps)).toContain("NUDGED alpha delivery=delivered");
+  });
+
   test("a lane that cannot be prompted does not stop the lanes after it", async () => {
     const { deps, world, clock } = makeDeps(newWorld());
     addPane(world, "w:p1", "blocked");

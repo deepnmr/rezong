@@ -19,7 +19,7 @@ export type Lane = {
   pausedFrom?: "working" | "not-done";
   claim?: { at: string; evidence: string };
   objection?: { at: string; reason: string };
-  lastActivityAt: number; // ms; set by launch, report, nudge delivery
+  lastActivityAt: number; // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number;
   lastPostedReportAt?: number;
   /** Set once `watch` has announced the current claim. */

@@ -103,10 +103,12 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
     const atWork = pane.agentStatus === "working";
     const report = await journal.lastReport(lane.key);
     const reportAt = report ? Date.parse(report.at) : 0;
-    const quiet = atWork ? 0 : now - Math.max(lane.lastActivityAt, reportAt);
+    const turnedAt = Date.parse(lane.history.at(-1)?.at ?? "") || 0;
+    const activeAt = atWork ? now : Math.max(lane.lastActivityAt, reportAt, turnedAt);
+    const quiet = now - activeAt;
     const patch: Partial<Lane> = atWork ? { lastActivityAt: now } : {};
 
-    if (quiet > nudgeMs && now - (lane.lastNudgeAt ?? 0) > nudgeMs) {
+    if (quiet > nudgeMs && (lane.lastNudgeAt ?? 0) <= activeAt) {
       const text =
         `Reminder: you are the ${lane.key} lane. ` +
         `Report with: rezong report ${lane.key} --kind milestone --text "..."`;
