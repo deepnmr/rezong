@@ -269,7 +269,9 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
     ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`, record (also when unconfirmed).
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
   - the last report is older than postAfterMin and newer than lastPostedReportAt, whether or not the
-    agent is working: run `hooks.threadReply` with the report text, print `POSTED <key>`.
+    agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the
+    report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
+    `POST_FAIL <key> <reason>`, records nothing and is tried again on the next tick.
   - quiet > postAfterMin and no report at all: print `NO-REPORT <key>`, once per postAfterMin.
   - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,
     once per pause (counted in the lane's `pausedWork`); it stays paused and nothing is sent to it.
@@ -321,7 +323,7 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
 `INBOUND`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 

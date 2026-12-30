@@ -143,6 +143,7 @@ describe("freshness", () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },
     });
+    world.commands["sh -c reply T1 tests pass"] = 0;
     addPane(world, "w:p1", "idle");
     await deps.registry.write(makeLane({ thread: "T1" }));
     await deps.journal.report("alpha", "milestone", "tests pass", T0);
@@ -160,11 +161,50 @@ describe("freshness", () => {
     expect(await freshnessTick(deps)).toEqual([]);
   });
 
+  test("a failed hook is no post: it says why and the next tick tries again", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), {
+      hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },
+    });
+    addPane(world, "w:p1", "working");
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    await deps.journal.report("alpha", "question", "A or B", T0);
+
+    clock.advance(21 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["POST_FAIL alpha exit 1"]);
+    expect((await deps.registry.read("alpha"))?.lastPostedReportAt).toBeUndefined();
+
+    const missing = { ...deps, run: () => Promise.reject(new Error("no such program\nat line 1")) };
+    expect(await freshnessTick(missing)).toEqual(["POST_FAIL alpha no such program"]);
+
+    world.commands["sh -c reply T1 A or B"] = 0;
+    clock.advance(5 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["POSTED alpha"]);
+  });
+
+  test("without a hook or without a thread nothing is posted or recorded", async () => {
+    const hook = { threadReply: ["sh", "-c", "reply"] };
+    for (const [hooks, lane] of [
+      [{}, makeLane({ thread: "T1" })],
+      [hook, makeLane()],
+      [hook, makeLane({ thread: "" })],
+    ] as const) {
+      const { deps, world, clock } = makeDeps(newWorld(), { hooks });
+      world.commands["sh -c reply"] = 0;
+      addPane(world, "w:p1", "working");
+      await deps.registry.write(lane);
+      await deps.journal.report("alpha", "milestone", "m", T0);
+      clock.advance(21 * MIN);
+      expect(await freshnessTick(deps)).toEqual([]);
+      expect(world.calls.some((argv) => argv[0] === "sh")).toBe(false);
+      expect((await deps.registry.read("alpha"))?.lastPostedReportAt).toBeUndefined();
+    }
+  });
+
   test("a lane that stays at work still gets its last report posted, without a nudge", async () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },
     });
-    world.commands["reply T1 which one?"] = 0;
+    world.commands["sh -c reply T1 which one?"] = 0;
     addPane(world, "w:p1", "working");
     await deps.registry.write(makeLane({ thread: "T1" }));
     await deps.journal.report("alpha", "question", "which one?", T0);

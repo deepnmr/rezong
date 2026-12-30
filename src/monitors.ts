@@ -24,6 +24,7 @@ export type MonitorDeps = {
 
 const MINUTE = 60_000;
 const LOST_NOTE = "LOST";
+const HOOK_TIMEOUT_MS = 60_000;
 
 const skippedByConfig = (config: RezongConfig, pane: Pane): boolean =>
   config.ignorePanes.includes(pane.paneId) ||
@@ -41,6 +42,19 @@ const pausedLines = async (registry: Registry, lane: Lane, pane: Pane): Promise<
     fresh.status === "paused" ? { ...fresh, pausedWork: next } : null,
   );
   return counted && next === PAUSED_WORK_TICKS ? [`PAUSED_BUT_WORKING ${lane.key} pane=${lane.pane}`] : [];
+};
+
+/** Runs a posting hook; returns why it failed in one line, or undefined when it exited 0. */
+const hookFailure = async (run: Runner, argv: readonly string[]): Promise<string | undefined> => {
+  let reason: string;
+  try {
+    const { code, err } = await run(argv, { timeoutMs: HOOK_TIMEOUT_MS });
+    if (code === 0) return undefined;
+    reason = err.trim() || `exit ${code}`;
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error);
+  }
+  return reason.split("\n")[0];
 };
 
 /**
@@ -105,12 +119,15 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
     }
 
     if (report) {
-      if (now - reportAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
-        if (config.hooks.threadReply) {
-          await run(fill(config.hooks.threadReply, { thread: lane.thread ?? "", text: report.text }));
+      const hook = config.hooks.threadReply;
+      if (hook && lane.thread && now - reportAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
+        const failure = await hookFailure(run, fill(hook, { thread: lane.thread, text: report.text }));
+        if (failure === undefined) {
+          patch.lastPostedReportAt = now;
+          lines.push(`POSTED ${lane.key}`);
+        } else {
+          lines.push(`POST_FAIL ${lane.key} ${failure}`);
         }
-        patch.lastPostedReportAt = now;
-        lines.push(`POSTED ${lane.key}`);
       }
     } else if (quiet > postMs && now - (lane.lastPostedReportAt ?? 0) > postMs) {
       // At most one NO-REPORT per postAfterMin window: remember the check time.
