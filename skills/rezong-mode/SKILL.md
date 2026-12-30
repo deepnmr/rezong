@@ -125,7 +125,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `guard` | watch host load, memory, disk and pane count |
 | `can-launch` | exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds |
 | `heavy` | run a command under the heavy slot/load gate |
-| `send` | send or edit a messenger message; prints SENT <id> |
+| `send` | send or edit a messenger message, or upload a file to Slack; prints SENT <id> |
 | `react` | put the eyes reaction on a message to show it was seen; prints REACTED <id> |
 | `thread` | open, rename, close or reopen a job's thread; prints THREAD <action> <id> |
 | `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
@@ -141,4 +141,6 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 - Several short messages beat one long block.
 - A growing status (e.g. a lane table) is **one** message you keep editing
   (`rezong send ... --edit ID`), not a new message per update.
+- `send` refuses a text with `$(`: mostly a shell quoting mistake. Put the text in single quotes; add
+  `--literal` only when the reader is meant to see `$(`.
 - Quote evidence (signal lines, report text) rather than paraphrasing it.

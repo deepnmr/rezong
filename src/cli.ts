@@ -77,8 +77,8 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "run a command under the heavy slot/load gate",
   },
   send: {
-    usage: "send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID]",
-    desc: "send or edit a messenger message; prints SENT <id>",
+    usage: "send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID] [--literal] [--file PATH (slack)]",
+    desc: "send or edit a messenger message, or upload a file to Slack; prints SENT <id>",
   },
   react: {
     usage: "react <slack|telegram|discord> --to TARGET --message ID [--thread REF]",

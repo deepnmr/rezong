@@ -31,7 +31,8 @@
       "--to",
       "-1001234567890",
       "--text={text}",
-      "--thread={thread}"
+      "--thread={thread}",
+      "--literal"
     ]
   }
 }

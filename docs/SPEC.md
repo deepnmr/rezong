@@ -334,12 +334,16 @@ API error string. Errors never show the bot token of a Telegram address.
   thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
   carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header
   `Authorization: Bot <token>`.
-- CLI: `send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID]`; an empty
-  `--thread` counts as none. For Telegram REF is what `inbound` prints, `<chat>:<topic>` or `<chat>`
-  (its chat wins over `--to`), or a bare `<topic>`; anything else is refused before sending. A positive
-  number equal to `--to` is the chat, any other positive number a topic. Values that start with a dash,
-  as Telegram group ids do, work both as `--name value` and `--name=value`, for every command
-  (`src/args.ts`); only another option of the same command is not taken as the value;
+- CLI: `send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID] [--literal]`
+  prints `SENT <id>`; an empty `--thread` counts as none. For Telegram REF is what `inbound` prints,
+  `<chat>:<topic>` or `<chat>` (its chat wins over `--to`), or a bare `<topic>`; anything else is refused
+  before sending. A positive number equal to `--to` is the chat, any other positive number a topic. Values
+  that start with a dash, as Telegram group ids do, work both as `--name value` and `--name=value`, for every
+  command (`src/args.ts`); only another option of the same command is not taken as the value. A text that
+  holds `$(` is refused as a shell quoting mistake unless `--literal` is given; hooks, which use no shell,
+  should give it. `send slack --to CHANNEL_ID --file PATH [--text T] [--thread REF]` uploads a file
+  (`files.getUploadURLExternal`, the bytes to that address without the token,
+  `files.completeUploadExternal`) and prints the file id; not with `--edit`, not for an empty file;
   `react <slack|telegram|discord> --to TARGET --message ID [--thread REF]` puts the eyes reaction on a
   message (`reactions.add`, `setMessageReaction`, `PUT .../reactions/<emoji>/@me`; Slack's
   `already_reacted` counts as done; only Discord needs the thread) and prints `REACTED <id>`;

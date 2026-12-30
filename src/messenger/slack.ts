@@ -29,16 +29,43 @@ export class Slack {
     await this.call("reactions.add", { channel, timestamp: ts, name: "eyes" }, "already_reacted");
   }
 
+  /** Uploads a file, posts it to a channel id (not a name) or thread, and returns the file id. */
+  async upload(
+    channel: string,
+    file: { name: string; bytes: Uint8Array<ArrayBuffer> },
+    options?: { thread?: string; text?: string },
+  ): Promise<string> {
+    // This method takes a form, not JSON.
+    const form = new URLSearchParams({ filename: file.name, length: String(file.bytes.length) });
+    const slot = await this.call<{ upload_url?: string; file_id?: string }>("files.getUploadURLExternal", form);
+    if (slot.upload_url === undefined || slot.file_id === undefined)
+      throw new MessengerError("slack files.getUploadURLExternal: no upload address");
+    // The address is the permission, so the token stays out of this request.
+    await request(this.http, this.clock, slot.upload_url, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: file.bytes,
+    });
+    await this.call("files.completeUploadExternal", {
+      files: [{ id: slot.file_id, title: file.name }],
+      channel_id: channel,
+      ...(options?.thread !== undefined ? { thread_ts: options.thread } : {}),
+      ...(options?.text !== undefined ? { initial_comment: options.text } : {}),
+    });
+    return slot.file_id;
+  }
+
   /** One Web API method; `fine` names an API error that means the wish is already fulfilled. */
-  private async call<Answer>(method: string, payload: object, fine?: string): Promise<Answer> {
+  private async call<Answer>(method: string, payload: object | URLSearchParams, fine?: string): Promise<Answer> {
+    const form = payload instanceof URLSearchParams;
     const body = await request(this.http, this.clock, `${API}/${method}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.token}`,
-        "content-type": "application/json; charset=utf-8",
+        "content-type": form ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8",
         ...(this.cookie !== undefined ? { Cookie: `d=${this.cookie}` } : {}),
       },
-      body: JSON.stringify(payload),
+      body: form ? payload.toString() : JSON.stringify(payload),
     });
     const json = JSON.parse(body) as { ok?: boolean; error?: string } & Answer;
     if (json.ok !== true && (fine === undefined || json.error !== fine))

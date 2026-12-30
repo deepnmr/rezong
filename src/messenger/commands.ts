@@ -1,8 +1,8 @@
 // The messenger commands of the CLI (`send`, `react`, `thread`, `transcribe`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 
 import { parseCommand } from "../args.ts";
 import { fill } from "../config.ts";
@@ -49,7 +49,7 @@ const telegramOf = (deps: MessengerDeps, cmd: string): Telegram =>
 const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
   new Discord(deps.http, deps.clock, tokenOf(deps, cmd, "DISCORD_TOKEN"));
 
-/** `send <platform> --to TARGET --text T [--thread REF] [--edit ID]` */
+/** `send <platform> --to TARGET --text T [--thread REF] [--edit ID] [--file PATH] [--literal]` */
 export const sendCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
   const platform = required(deps, args[0], "send: <platform>");
   const { values } = parseCommand({
@@ -59,14 +59,32 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
       text: { type: "string" },
       thread: { type: "string" },
       edit: { type: "string" },
+      file: { type: "string" },
+      literal: { type: "boolean" },
     },
     allowPositionals: true,
   });
   const to = required(deps, values.to, "send: --to");
-  const text = required(deps, values.text, "send: --text");
-  const { edit } = values;
+  const { edit, file } = values;
   // A hook fills in an empty thread for a lane that has none.
   const thread = values.thread || undefined;
+  // `$(` is what is left when a shell command was quoted wrongly: the reader would get the command.
+  if (values.literal !== true && values.text?.includes("$("))
+    throw new UsageError("send: --text holds $(, which looks like an unexpanded shell command; add --literal if it is meant");
+  if (file !== undefined) {
+    if (platform !== "slack") throw new UsageError("send: --file works on slack only");
+    if (edit !== undefined) throw new UsageError("send: --file cannot be combined with --edit");
+    const slack = slackOf(deps, "send");
+    const bytes = new Uint8Array(await readFile(file));
+    if (bytes.length === 0) throw new UsageError(`send: ${file} is empty`);
+    const options = {
+      ...(thread !== undefined ? { thread } : {}),
+      ...(values.text ? { text: values.text } : {}),
+    };
+    deps.print(`SENT ${await slack.upload(to, { name: basename(file), bytes }, options)}`);
+    return 0;
+  }
+  const text = required(deps, values.text, "send: --text");
   let id: string | number;
   if (platform === "slack") {
     id = await slackOf(deps, "send").send(to, text, {

@@ -92,8 +92,9 @@ Key by key (defaults in parentheses):
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. A typical `threadReply`:
-  `["rezong", "send", "telegram", "--to", "<chat id>", "--text={text}", "--thread={thread}"]`
-  (the `=` keeps a text that starts with dashes in one piece). Give lanes the `thread=` value of the
+  `["rezong", "send", "telegram", "--to", "<chat id>", "--text={text}", "--thread={thread}", "--literal"]`
+  (the `=` keeps a text that starts with dashes in one piece, and `--literal` lets a report that quotes `$(` through, which `send`
+  otherwise refuses). Give lanes the `thread=` value of the
   `INBOUND` line as it stands, `<chat>:<topic>` or `<chat>`: `send telegram` takes both, answers in
   the chat the ref names, and treats an empty thread as none. For a private chat `--to` must be that
   chat's id. `freshness` posts only when the hook and the lane's thread are both set.
@@ -113,7 +114,7 @@ installs exported those).
 | `REZONG_CONFIG` | path of the config file (default `~/.rezong/config.json`) |
 | `REZONG_STATE_DIR` | overrides `stateDir` from the file |
 | `REZONG_LEAD_PANE` | overrides `leadPane` from the file |
-| `REZONG_SLACK_TOKEN` | Slack token for `send slack` |
+| `REZONG_SLACK_TOKEN` | Slack token for `send slack` (`--file` needs the `files:write` scope, `react` needs `reactions:write`) |
 | `REZONG_SLACK_COOKIE` | optional `d` cookie when using a Slack user token |
 | `REZONG_TELEGRAM_TOKEN` | Telegram bot token for `send telegram` and `inbound telegram` |
 | `REZONG_TELEGRAM_OWNER_ID` | numeric user id; only this sender's messages pass `inbound` |

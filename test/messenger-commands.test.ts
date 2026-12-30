@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -68,6 +68,59 @@ describe("send", () => {
     const { deps, http } = setup(() => ({ body: {} }));
     await expect(sendCommand(deps, ["slack", "--to", "--text", "hi"])).rejects.toThrow("--to");
     expect(http.requests).toEqual([]);
+  });
+
+  test("slack --file uploads the file into the thread, with the text as its comment", async () => {
+    const path = join(dir, "plot 1.png");
+    writeFileSync(path, "PNG-bytes");
+    const { deps, http, lines } = setup((url) =>
+      url.endsWith("/files.getUploadURLExternal")
+        ? { body: { ok: true, upload_url: "https://files.slack.com/upload/v1/abc", file_id: "F1" } }
+        : url.startsWith("https://files.slack.com/")
+          ? { body: "OK - 9" }
+          : { body: { ok: true, files: [{ id: "F1" }] } },
+    );
+    await sendCommand(deps, ["slack", "--to", "C1", "--thread", "9.9", "--file", path, "--text", "the plot"]);
+    expect(http.requests.map(({ url, method }) => [method, url])).toEqual([
+      ["POST", "https://slack.com/api/files.getUploadURLExternal"],
+      ["POST", "https://files.slack.com/upload/v1/abc"],
+      ["POST", "https://slack.com/api/files.completeUploadExternal"],
+    ]);
+    expect(http.requests[0]?.body).toBe("filename=plot+1.png&length=9");
+    expect(http.requests[1]?.body).toBe("PNG-bytes");
+    expect(bodyOf(http, 2)).toEqual({
+      files: [{ id: "F1", title: "plot 1.png" }],
+      channel_id: "C1",
+      thread_ts: "9.9",
+      initial_comment: "the plot",
+    });
+    expect(lines).toEqual(["SENT F1"]);
+
+    await sendCommand(deps, ["slack", "--to", "C1", "--file", path]);
+    expect(bodyOf(http, 5)).toEqual({ files: [{ id: "F1", title: "plot 1.png" }], channel_id: "C1" });
+  });
+
+  test("--file is refused before any request: other platforms, with --edit, missing or empty file", async () => {
+    const path = join(dir, "empty.txt");
+    writeFileSync(path, "");
+    const { deps, http } = setup(() => ({ body: {} }));
+    const to = ["--to", "1", "--file", path];
+    await expect(sendCommand(deps, ["telegram", ...to])).rejects.toThrow("--file works on slack only");
+    await expect(sendCommand(deps, ["slack", ...to, "--edit", "1.2"])).rejects.toThrow("--edit");
+    await expect(sendCommand(deps, ["slack", ...to])).rejects.toThrow("is empty");
+    await expect(sendCommand(deps, ["slack", "--to", "1", "--file", join(dir, "none")])).rejects.toThrow("ENOENT");
+    expect(http.requests).toEqual([]);
+  });
+
+  test("a text with a leftover $( of a shell is refused unless --literal says it is meant", async () => {
+    const { deps, http } = setup(() => ({ body: { ok: true, ts: "1.2" } }));
+    const args = ["slack", "--to", "C1", "--text", "built at $(date)"];
+    await expect(sendCommand(deps, args)).rejects.toThrow("$(");
+    expect(http.requests).toEqual([]);
+    await sendCommand(deps, [...args, "--literal"]);
+    expect(bodyOf(http)).toEqual({ channel: "C1", text: "built at $(date)" });
+    await sendCommand(deps, ["slack", "--to", "C1", "--text", "it costs $5 (about), `code`"]);
+    expect(http.requests.length).toBe(2);
   });
 
   test("a missing flag, an unknown platform and a missing token are refused before any request", async () => {
