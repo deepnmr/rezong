@@ -55,15 +55,28 @@ the owner and retry rather than assuming it worked.
 
 ## Monitors - keep them running
 
-Each monitor runs in its own background process (e.g. its own herdr pane), started at setup:
+Start each one **from this session, with the tool that watches a running command and wakes you on
+matching lines**: in numaru `monitor` with `op: "command"`, in another agent its equivalent. Not in a
+herdr pane and not as a plain background process: there the lines are printed where nobody reads
+them, and you never learn that a lane claimed, asked or failed.
 
-- `rezong freshness --loop 5` - nudge quiet lanes, post fresh reports to threads.
-- `rezong dead-panes --loop 5` - flag agent panes that look dead twice in a row.
-- `rezong guard --loop 5` - host load, memory, disk and pane-count alerts.
-- `rezong watch` - the done protocol's closer (loops every 30 s by itself).
+| command | pattern | what wakes you |
+|---|---|---|
+| `rezong watch` | `^[RLP]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `PROMPT_FAIL`; it also verifies and closes |
+| `rezong freshness --loop 5` | `^[LNP]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL` |
+| `rezong dead-panes --loop 5` | `^[DU]` | `DEAD_PANE`, `UNKNOWN_PANE` |
+| `rezong guard --loop 5` | `^HOST_GUARD` | host load, memory, disk or pane-count alert, and its end |
+| `rezong inbound telegram --loop` | `^INBOUND[ _][tE]` | the owner's message or a poll error (only when Telegram is the messenger) |
 
-Plus `rezong inbound telegram --loop` when Telegram is the messenger. Before a launch on a
-busy host, check `rezong can-launch` (exit 4 `HOLD <reasons>` means wait).
+numaru's patterns take literals, dots, anchors and character classes only: no `|`, no groups.
+
+- Run one of each. Two `inbound` loops take messages from each other, two `watch` loops close twice.
+- After a restart, and whenever a monitor reports that its command ended, list the monitors
+  (`op: "list"`) and start the missing ones again.
+- Act on a line in the turn it wakes you: relay a `REPORT`, answer a question or ask the owner, look
+  at a claim before its window closes, look into `LANE_NOT_DONE`, `LOST` and `DEAD_PANE`.
+
+Before a launch on a busy host, check `rezong can-launch` (exit 4 `HOLD <reasons>` means wait).
 
 ## Command table
 

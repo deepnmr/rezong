@@ -135,15 +135,21 @@ into every session.
 
 ## 6. Start the monitors
 
-Each in its own herdr pane (or any background process), from the lead:
+From the lead session itself, so that their lines wake the lead. In numaru call the `monitor` tool
+once per row:
 
-```sh
-rezong watch                 # pane 1 - the closer
-rezong freshness --loop 5    # pane 2
-rezong dead-panes --loop 5   # pane 3
-rezong guard --loop 5        # pane 4
-rezong inbound telegram --loop   # pane 5, when Telegram is the messenger
 ```
+monitor op="command" title="rezong watch"      command="rezong watch"                   pattern="^[RLP]"
+monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNP]"
+monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DU]"
+monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^HOST_GUARD"
+monitor op="command" title="rezong inbound"    command="rezong inbound telegram --loop" pattern="^INBOUND[ _][tE]"
+```
+
+The last one only when Telegram is the messenger. In a herdr pane of their own the commands run just
+as well, but nothing they print reaches the lead. The monitors end with the lead session; numaru
+offers to restore them when the session is resumed, otherwise start them again. If `monitor` refuses
+because of a running read-only helper, wait for the helper first.
 
 Check the whole setup with `rezong boot` (read-only summary; exit 1 when state or config
 is unreadable) and `rezong sync` (lane table plus `VANISHED`/`UNREGISTERED` drift lines).

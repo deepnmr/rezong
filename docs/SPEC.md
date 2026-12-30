@@ -265,6 +265,9 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
 
 ## Monitors (`src/monitors.ts`, `src/heavy.ts`)
 
+The looping commands only print. They run inside the lead session under its tool for watching a command,
+with a line pattern per command (SKILL.md "Monitors"), so that their lines wake the lead.
+
 - `freshness [--loop MIN]` (one tick without `--loop`): for each lane with status `working` or
   `not-done`, skip panes in `ignorePanes`/foreign `workspaces`; a pane whose agent is `working` counts
   as activity (`lastActivityAt` = now). Nudging and posting run on separate clocks. With
