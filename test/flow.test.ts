@@ -406,6 +406,33 @@ describe("watchTick", () => {
     expect((await registry.read("alpha"))?.status).toBe("closed");
   });
 
+  test("a lane whose check breaks does not keep the next one from closing", async () => {
+    world.commands["true"] = 0;
+    await registry.write(lane("alpha"));
+    await registry.write(lane("beta"));
+    await claimDone(deps, "alpha", "e");
+    await claimDone(deps, "beta", "e");
+    clock.advance(6 * 60_000);
+    const read = registry.read.bind(registry);
+    registry.read = async (key) => {
+      if (key === "alpha") throw new Error("disk\ntrouble");
+      return read(key);
+    };
+    const lines = await watchTick(deps, clock.now());
+    expect(lines).toContain("LANE_CHECK_FAIL alpha disk trouble");
+    expect(lines.at(-1)).toBe("LANE_CLOSED beta");
+  });
+
+  test("without gh the claim fails its check, and the tick goes on", async () => {
+    const run = deps.run;
+    deps.run = async (argv, options) =>
+      argv[0] === "gh" ? { code: 127, out: "", err: "cannot run gh" } : run(argv, options);
+    await registry.write(lane("alpha", { done: "merged acme/tool#1" }));
+    await claimDone(deps, "alpha", "merged");
+    clock.advance(6 * 60_000);
+    expect(await watchTick(deps, clock.now())).toContain("SIGNAL FAIL merged acme/tool#1 -> cannot run gh");
+  });
+
   test("a vanished pane never kills the watch tick: the failure becomes a PROMPT_FAIL line", async () => {
     world.waitStates["w:p1"] = "error";
     await registry.write(lane("alpha", { done: "cmd bun test" }));

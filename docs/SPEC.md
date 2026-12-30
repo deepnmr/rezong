@@ -215,6 +215,11 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
   prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal> delivery=<outcome>`. Also prints
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence=<JSON string>` once when a new claim appears.
+  A lane whose check breaks prints `LANE_CHECK_FAIL <key> <error>`; the lanes after it are still looked at.
+
+Commands that run on (`watch` and every `--loop`, `src/loop.ts`) survive a failing tick: it prints
+`TICK_FAIL <command> <error>`, once for the same error in a row, and the next tick comes at its time. A single
+tick without `--loop` still ends with `ERROR`, exit 1.
 
 ## Worktrees (`src/worktrees.ts`)
 
@@ -301,7 +306,7 @@ then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `p
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
 `INBOUND`, `[REPORT]`, `PAUSED`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 

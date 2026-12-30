@@ -13,6 +13,7 @@ import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
 import { Herdr } from "./herdr.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, type LaunchDeps } from "./launch.ts";
+import { runTicks } from "./loop.ts";
 import { Discord } from "./messenger/discord.ts";
 import { Slack } from "./messenger/slack.ts";
 import { inboundLoop, Telegram, type TgGate } from "./messenger/telegram.ts";
@@ -169,17 +170,14 @@ const main = async (argv: string[]): Promise<number> => {
   const heavyDeps: HeavyDeps = { config, clock, host };
   const opsDeps: OpsDeps = { config, herdr, registry, journal, clock, configPath: resolve(configPath()) };
 
-  const loopMinutes = async (loop: string | undefined, tick: () => Promise<void>): Promise<void> => {
+  const loopMinutes = async (loop: string | undefined, tick: () => Promise<string[]>): Promise<void> => {
     if (loop === undefined) {
-      await tick();
+      print(await tick());
       return;
     }
     const minutes = Number(loop);
     if (!Number.isFinite(minutes) || minutes <= 0) throw new UsageError(`${cmd}: --loop takes minutes > 0`);
-    for (;;) {
-      await tick();
-      await clock.sleep(minutes * 60_000);
-    }
+    await runTicks(clock, minutes * 60_000, cmd, tick, (line) => console.log(line));
   };
 
   switch (cmd) {
@@ -397,14 +395,14 @@ const main = async (argv: string[]): Promise<number> => {
 
     case "freshness": {
       const { values } = parseArgs({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
-      await loopMinutes(values.loop, async () => print(await freshnessTick(monitorDeps)));
+      await loopMinutes(values.loop, () => freshnessTick(monitorDeps));
       return 0;
     }
 
     case "dead-panes": {
       const { values } = parseArgs({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
       const sightings = new Map<string, number>();
-      await loopMinutes(values.loop, async () => print(await deadPanesTick(monitorDeps, sightings)));
+      await loopMinutes(values.loop, () => deadPanesTick(monitorDeps, sightings));
       return 0;
     }
 
@@ -413,8 +411,8 @@ const main = async (argv: string[]): Promise<number> => {
       let last = { alert: false, busy: false };
       await loopMinutes(values.loop, async () => {
         const tick = await guardTick(monitorDeps, last);
-        print(tick.lines);
         last = tick.next;
+        return tick.lines;
       });
       return 0;
     }

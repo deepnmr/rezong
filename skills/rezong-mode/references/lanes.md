@@ -97,6 +97,8 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
 - Unpushed work (changed tracked files, commits on no remote) in the lane's git folder prints
   `UNPUSHED <key> <path> -> <reason>`. `watch` sends the lane back to push it; `rezong close`
   closes anyway, so read that line first. When the changes are not the lane's, close by hand.
+- `TICK_FAIL <command> <error>` (any looping command) and `LANE_CHECK_FAIL <key> <error>` mean
+  a check could not be made; the loop goes on. Fix the cause, do not restart the loop.
 - A closed lane takes its tab with it, an adopted one only its own pane. Git worktrees named
   after the lane are removed when clean (`WORKTREE_REMOVED`), else kept (`WORKTREE_KEPT ...`).
 

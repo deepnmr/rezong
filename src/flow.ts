@@ -2,6 +2,7 @@ import { fill, type RezongConfig } from "./config.ts";
 import { deliver } from "./delivery.ts";
 import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
+import { runTicks } from "./loop.ts";
 import { Registry, withStatus, type Lane } from "./registry.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
@@ -231,48 +232,58 @@ const runThreadDone = async (deps: FlowDeps, lane: Lane, text: string): Promise<
 export const watchTick = async (deps: FlowDeps, nowMs: number): Promise<string[]> => {
   const lines: string[] = [];
   for (const lane of await deps.registry.list()) {
-    if (lane.status !== "done-claimed" || !lane.claim) continue;
-
-    const claimAt = Date.parse(lane.claim.at);
-    const closesAt = claimAt + minutesMs(deps.config.closeAfterMin);
-    if (lane.claimAnnounced !== true) {
-      const closes = Number.isFinite(closesAt) ? iso(closesAt) : "never";
-      lines.push(
-        `LANE_DONE_CLAIMED ${lane.key} pane=${lane.pane} closes=${closes} evidence=${JSON.stringify(lane.claim.evidence)}`,
-      );
-      await deps.registry.update(lane.key, (fresh) =>
-        fresh.claim?.at === lane.claim?.at ? { ...fresh, claimAnnounced: true } : null,
-      );
+    try {
+      await watchLane(deps, lane, nowMs, lines);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lines.push(`LANE_CHECK_FAIL ${lane.key} ${message.replace(/\s+/g, " ")}`);
     }
-
-    if (!(nowMs > closesAt)) continue;
-
-    const closed = await closeLane(deps, lane.key, undefined, { auto: true });
-    lines.push(...closed.lines);
-    if (closed.outcome === "refused" || closed.outcome === "skipped") continue;
-    if (closed.outcome === "closed") {
-      lines.push(`LANE_CLOSED ${lane.key}`);
-      continue;
-    }
-    const failing = closed.results.filter((result) => !result.ok);
-    const first = failing[0];
-    const details = failing.map((result) => `${result.signal} -> ${result.detail}`).join("; ");
-    const delivery = await deliver(
-      deps.herdr,
-      lane.pane,
-      `Done check failed: ${details}. Keep working and claim again with evidence.`,
-    );
-    lines.push(...delivery.lines);
-    lines.push(`LANE_NOT_DONE ${lane.key} ${first ? first.signal : lane.done} delivery=${delivery.outcome}`);
   }
   return lines;
 };
 
-/** Runs watch ticks forever, 30 s apart, printing each tick's lines. */
-export const watchLoop = async (deps: FlowDeps): Promise<never> => {
-  for (;;) {
-    const lines = await watchTick(deps, deps.clock.now());
-    for (const line of lines) console.log(line);
-    await deps.clock.sleep(30_000);
+const watchLane = async (deps: FlowDeps, lane: Lane, nowMs: number, lines: string[]): Promise<void> => {
+  if (lane.status !== "done-claimed" || !lane.claim) return;
+
+  const claimAt = Date.parse(lane.claim.at);
+  const closesAt = claimAt + minutesMs(deps.config.closeAfterMin);
+  if (lane.claimAnnounced !== true) {
+    await deps.registry.update(lane.key, (fresh) =>
+      fresh.claim?.at === lane.claim?.at ? { ...fresh, claimAnnounced: true } : null,
+    );
+    const closes = Number.isFinite(closesAt) ? iso(closesAt) : "never";
+    lines.push(
+      `LANE_DONE_CLAIMED ${lane.key} pane=${lane.pane} closes=${closes} evidence=${JSON.stringify(lane.claim.evidence)}`,
+    );
   }
+
+  if (!(nowMs > closesAt)) return;
+
+  const closed = await closeLane(deps, lane.key, undefined, { auto: true });
+  lines.push(...closed.lines);
+  if (closed.outcome === "refused" || closed.outcome === "skipped") return;
+  if (closed.outcome === "closed") {
+    lines.push(`LANE_CLOSED ${lane.key}`);
+    return;
+  }
+  const failing = closed.results.filter((result) => !result.ok);
+  const first = failing[0];
+  const details = failing.map((result) => `${result.signal} -> ${result.detail}`).join("; ");
+  const delivery = await deliver(
+    deps.herdr,
+    lane.pane,
+    `Done check failed: ${details}. Keep working and claim again with evidence.`,
+  );
+  lines.push(...delivery.lines);
+  lines.push(`LANE_NOT_DONE ${lane.key} ${first ? first.signal : lane.done} delivery=${delivery.outcome}`);
 };
+
+/** Runs watch ticks forever, 30 s apart, printing each tick's lines. */
+export const watchLoop = (deps: FlowDeps): Promise<never> =>
+  runTicks(
+    deps.clock,
+    30_000,
+    "watch",
+    () => watchTick(deps, deps.clock.now()),
+    (line) => console.log(line),
+  );
