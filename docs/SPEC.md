@@ -297,8 +297,11 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
   one more would exceed it; never CPU). `panesMax` 0 switches the pane limit off here and in `guard`,
   which alerts only above it.
 - `heavy <label> -- <cmd...>` / `heavy --status`: slot files `<stateDir>/heavy/<label>.<pid>.json`;
-  stale slots (pid dead) are reaped. Admit while active < heavySlots and load1 < heavyMaxLoad, else
-  wait 15 s and retry (print `HEAVY WAIT <reason>` once a minute). Run the command inheriting stdio;
+  stale slots (pid dead or a zombie) are reaped. Admit while active < heavySlots and load1 < heavyMaxLoad,
+  else wait 15 s and retry (print `HEAVY WAIT <reason>` once a minute). Counting and writing the slot file
+  are one step under an exclusive SQLite transaction on `<stateDir>/heavy.lock`, which the system releases
+  with its process; while another process holds it, retry after 100 ms (reason `lock`,
+  printed only when that lasts 5 s). Run the command inheriting stdio;
   release the slot on exit; propagate the exit code.
 
 ## Messengers (`src/messenger/`)

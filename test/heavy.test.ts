@@ -1,9 +1,10 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { RezongConfig } from "../src/config.ts";
-import { heavyStatus, runHeavy, type HeavyDeps } from "../src/heavy.ts";
+import { heavyStatus, pidAlive, procState, runHeavy, type HeavyDeps } from "../src/heavy.ts";
 import type { HostSample } from "../src/monitors.ts";
 import { fakeClock, withState } from "./fakes.ts";
 
@@ -136,4 +137,80 @@ describe("runHeavy", () => {
     expect(lines).toEqual([]);
     expect(readdirSync(heavyDir(state.config)).sort()).toEqual([`one.${process.pid}.json`]);
   });
+
+  test("two that start together never share the last slot", async () => {
+    const { deps, clock } = makeDeps();
+    const config = { ...state.config, heavySlots: 1 };
+    let running = 0;
+    let most = 0;
+    let finishFirst = () => {};
+    const firstMayEnd = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    const spawn = async (): Promise<number> => {
+      running += 1;
+      most = Math.max(most, running);
+      if (running > 1) finishFirst();
+      await firstMayEnd;
+      running -= 1;
+      return 0;
+    };
+    const waitingClock = {
+      now: () => clock.now(),
+      sleep: async (ms: number) => {
+        finishFirst();
+        await clock.sleep(ms);
+      },
+    };
+    const lines: string[] = [];
+    const start = (label: string) =>
+      runHeavy({ ...deps, config, clock: waitingClock, spawn, print: (line) => lines.push(line) }, label, ["x"]);
+    expect(await Promise.all([start("one"), start("two")])).toEqual([0, 0]);
+    expect(most).toBe(1);
+    expect(lines).toEqual(["HEAVY WAIT slots 1/1"]);
+  });
+
+  test("while another process holds the lock nobody is admitted; only a long hold is worth a line", async () => {
+    const { deps, clock } = makeDeps();
+    mkdirSync(state.config.stateDir, { recursive: true });
+    const other = new Database(join(state.config.stateDir, "heavy.lock"));
+    other.exec("BEGIN EXCLUSIVE");
+    let held = true;
+    let sleeps = 0;
+    const lines: string[] = [];
+    const releasingClock = {
+      now: () => clock.now(),
+      sleep: async (ms: number) => {
+        await clock.sleep(ms);
+        sleeps += 1;
+        if (sleeps === 40) expect(lines).toEqual([]);
+        if (sleeps < 60) return;
+        other.close();
+        held = false;
+      },
+    };
+    const spawn = async (): Promise<number> => (held ? 99 : 0);
+    const code = await runHeavy(
+      { ...deps, clock: releasingClock, spawn, print: (line) => lines.push(line) },
+      "build",
+      ["x"],
+    );
+    expect(code).toBe(0);
+    expect(lines).toEqual(["HEAVY WAIT lock"]);
+  });
+
+  test("the slot of a zombie is free", async () => {
+    const { deps } = makeDeps();
+    writeSlot(state.config, "one", process.pid);
+    writeSlot(state.config, "zombie", process.ppid);
+    const alive = (pid: number) => pidAlive(pid, (id) => (id === process.ppid ? "Z" : "S"));
+    expect(heavyStatus({ ...deps, alive }, state.config.stateDir).active).toBe(1);
+    expect(readdirSync(heavyDir(state.config))).toEqual([`one.${process.pid}.json`]);
+  });
+});
+
+test("the state letter of /proc/<pid>/stat is read after the program name, whatever that holds", () => {
+  expect(procState("12 (sh) S 1 12 12")).toBe("S");
+  expect(procState("12 (odd) R name) Z 1 12 12")).toBe("Z");
+  expect(procState("")).toBeUndefined();
 });
