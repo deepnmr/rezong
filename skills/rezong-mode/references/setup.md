@@ -90,7 +90,11 @@ Key by key (defaults in parentheses):
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. A typical `threadReply`:
-  `["rezong", "send", "telegram", "--to", "<chat id>", "--text", "{text}", "--thread", "{thread}"]`.
+  `["rezong", "send", "telegram", "--to", "<chat id>", "--text={text}", "--thread={thread}"]`
+  (the `=` keeps a text that starts with dashes in one piece). Give lanes the `thread=` value of the
+  `INBOUND` line as it stands, `<chat>:<topic>` or `<chat>`: `send telegram` takes both, answers in
+  the chat the ref names, and treats an empty thread as none. For a private chat `--to` must be that
+  chat's id. `freshness` posts only when the hook and the lane's thread are both set.
 
 A ready-made example is at [config.example.json](config.example.json). Unknown fields are
 ignored; values of the wrong type fall back to that key's default.

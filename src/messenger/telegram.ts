@@ -42,6 +42,18 @@ export class Telegram {
   }
 }
 
+/**
+ * Where a message goes, from `--to` and a thread ref as `inbound` prints it: `<chat>:<topic>` or `<chat>`.
+ * A bare `<topic>` is taken too; group chats are negative and a private chat is named by `--to`, so the
+ * two bare forms stay apart. The chat in the ref wins over `--to`. No ref or an empty one is no topic.
+ */
+export const telegramTarget = (to: string, ref: string | undefined): { chat: string; topic?: number } => {
+  if (!ref || ref === to || /^-\d+$/.test(ref)) return { chat: ref || to };
+  const parts = /^(?:(-?\d+):)?([1-9]\d*)$/.exec(ref);
+  if (!parts) throw new MessengerError(`telegram: --thread takes <topic>, <chat> or <chat>:<topic>, got "${ref}"`);
+  return { chat: parts[1] ?? to, topic: Number(parts[2]) };
+};
+
 /** Who may speak to the bot: the owner, optionally pinned to one group chat and topic. */
 export type TgGate = { ownerId: number; groupChatId?: number; topicId?: number };
 

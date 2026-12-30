@@ -156,3 +156,20 @@ test("missing required flags exit 1 with an ERROR line", async () => {
   expect(code).toBe(1);
   expect(err).toContain("ERROR report: --kind is required");
 });
+
+test("a group chat ref, which starts with a dash, is taken as the value of --thread", async () => {
+  const briefFile = join(dir, "brief.md");
+  writeFileSync(briefFile, "Do the thing.");
+  const { out, code } = await run(
+    "launch", "lane1", "--title", "T", "--brief", briefFile, "--done", "file /x", "--thread", "-1001:7", "--dry-run",
+  );
+  expect(code).toBe(0);
+  expect(out).toContain("Thread: -1001:7.");
+});
+
+test("send telegram checks the thread ref before it sends", async () => {
+  env["REZONG_TELEGRAM_TOKEN"] = "T";
+  const { err, code } = await run("send", "telegram", "--to", "-1001", "--text", "- one", "--thread", "-1001:x");
+  expect(code).toBe(1);
+  expect(err).toContain('ERROR telegram: --thread takes <topic>, <chat> or <chat>:<topic>, got "-1001:x"');
+});

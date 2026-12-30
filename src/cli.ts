@@ -16,7 +16,7 @@ import { adoptLane, launchLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
 import { Discord } from "./messenger/discord.ts";
 import { Slack } from "./messenger/slack.ts";
-import { inboundLoop, Telegram, type TgGate } from "./messenger/telegram.ts";
+import { inboundLoop, Telegram, telegramTarget, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
@@ -117,6 +117,24 @@ const numeric = (cmd: string, name: string, raw: string): number => {
   return value;
 };
 
+/**
+ * Joins `--name -value` into `--name=-value`, up to a bare `--`: parseArgs refuses a separate value that
+ * starts with a dash, and Telegram group ids and bulleted texts do. No command has one-letter options.
+ */
+const joinDashValues = (args: readonly string[]): string[] => {
+  const joined: string[] = [];
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at] as string;
+    if (arg === "--") return [...joined, ...args.slice(at)];
+    const next = args[at + 1];
+    if (/^--[a-z-]+$/.test(arg) && next !== undefined && /^-(?!-)/.test(next)) {
+      joined.push(`${arg}=${next}`);
+      at += 1;
+    } else joined.push(arg);
+  }
+  return joined;
+};
+
 const print = (lines: readonly string[]): void => {
   for (const line of lines) console.log(line);
 };
@@ -132,7 +150,7 @@ const REPORT_KINDS: readonly string[] = ["milestone", "blocker", "question", "ha
 
 const main = async (argv: string[]): Promise<number> => {
   const cmd = argv[0];
-  const rest = argv.slice(1);
+  const rest = joinDashValues(argv.slice(1));
 
   if (cmd === undefined || cmd === "help" || cmd === "--help" || cmd === "-h") {
     printUsage((line) => console.error(line));
@@ -452,6 +470,7 @@ const main = async (argv: string[]): Promise<number> => {
       });
       const to = need(cmd, values.to, "to");
       const text = need(cmd, values.text, "text");
+      const thread = values.thread || undefined;
       const token = (name: string): string => {
         const value = envVar(name);
         if (value === undefined || value === "")
@@ -461,7 +480,7 @@ const main = async (argv: string[]): Promise<number> => {
       if (platform === "slack") {
         const slack = new Slack(fetchHttp, clock, token("SLACK_TOKEN"), envVar("SLACK_COOKIE"));
         const id = await slack.send(to, text, {
-          ...(values.thread !== undefined ? { thread: values.thread } : {}),
+          ...(thread !== undefined ? { thread } : {}),
           ...(values.edit !== undefined ? { edit: values.edit } : {}),
         });
         console.log(`SENT ${id}`);
@@ -469,8 +488,9 @@ const main = async (argv: string[]): Promise<number> => {
       }
       if (platform === "telegram") {
         const telegram = new Telegram(fetchHttp, clock, token("TELEGRAM_TOKEN"));
-        const id = await telegram.send(to, text, {
-          ...(values.thread !== undefined ? { topic: numeric(cmd, "thread", values.thread) } : {}),
+        const { chat, topic } = telegramTarget(to, thread);
+        const id = await telegram.send(chat, text, {
+          ...(topic !== undefined ? { topic } : {}),
           ...(values.edit !== undefined ? { edit: numeric(cmd, "edit", values.edit) } : {}),
         });
         console.log(`SENT ${id}`);

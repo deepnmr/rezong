@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { MessengerError } from "../src/messenger/http.ts";
-import { inboundLoop, Telegram, type TgGate } from "../src/messenger/telegram.ts";
+import { inboundLoop, Telegram, telegramTarget, type TgGate } from "../src/messenger/telegram.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
 
 const sent = (messageId: number): FakeRoute => ({ body: { ok: true, result: { message_id: messageId } } });
@@ -41,6 +41,30 @@ describe("Telegram.send", () => {
   });
 });
 
+describe("telegramTarget", () => {
+  test("takes the thread refs inbound prints and a bare topic", () => {
+    expect(telegramTarget("-1001", "-1001:7")).toEqual({ chat: "-1001", topic: 7 });
+    expect(telegramTarget("-1001", "7")).toEqual({ chat: "-1001", topic: 7 });
+    expect(telegramTarget("-1001", "-1001")).toEqual({ chat: "-1001" });
+    expect(telegramTarget("77", "77")).toEqual({ chat: "77" });
+  });
+
+  test("the chat named by the ref wins over --to, so an answer goes where the job came from", () => {
+    expect(telegramTarget("77", "-1001:7")).toEqual({ chat: "-1001", topic: 7 });
+    expect(telegramTarget("77", "-1001")).toEqual({ chat: "-1001" });
+  });
+
+  test("a missing or empty ref means no topic", () => {
+    expect(telegramTarget("77", undefined)).toEqual({ chat: "77" });
+    expect(telegramTarget("77", "")).toEqual({ chat: "77" });
+  });
+
+  test("anything else is refused", () => {
+    for (const ref of ["abc", "0", "7:0", "-1001:", ":7", "1:2:3", "1.5"])
+      expect(() => telegramTarget("77", ref)).toThrow(/--thread/);
+  });
+});
+
 type Msg = {
   message_id: number;
   from?: { id: number };
@@ -74,6 +98,13 @@ describe("inboundLoop", () => {
     const { lines, requests } = await runOnce([update], gate, file("a"));
     expect(requests[0]?.url).toBe("https://api.telegram.org/botT/getUpdates?timeout=50");
     expect(lines).toEqual(["INBOUND telegram mid=5 thread=-100 | do it"]);
+  });
+
+  test("the thread it prints leads a send back to the same topic", async () => {
+    const message = { message_id: 5, from: { id: 77 }, chat: { id: -1001 }, message_thread_id: 7, text: "hi" };
+    const { lines } = await runOnce([{ update_id: 1, message }], gate, file("round"));
+    const ref = /thread=(\S+)/.exec(lines[0] ?? "")?.[1];
+    expect(telegramTarget("77", ref)).toEqual({ chat: "-1001", topic: 7 });
   });
 
   test("offset file feeds the offset param and the batch advances it", async () => {

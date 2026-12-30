@@ -21,8 +21,9 @@ rezong launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M
 
 - Refused up front (exit 1, `ERROR` lines on stderr): an already-registered key, a missing
   brief file, done-syntax errors, or a pane-less host (unless herdr answers).
-- `--thread` is the messenger thread ref, opaque to rezong; set it so reports and the done
-  hook land in the right thread.
+- `--thread` is the messenger thread ref, for Telegram the `thread=` value of the `INBOUND` line
+  as it stands. Without it the lane's reports are never posted by `freshness`, nor its end by the
+  done hook.
 - `--model` defaults to `defaultModel`, `--cwd` to `defaultCwd`; a relative `--cwd` starts
   from where you call `launch`.
 - `--dry-run` prints the assembled brief and the agent argv, then stops - use it to review.

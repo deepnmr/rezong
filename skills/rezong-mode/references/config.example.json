@@ -30,10 +30,8 @@
       "telegram",
       "--to",
       "-1001234567890",
-      "--text",
-      "{text}",
-      "--thread",
-      "{thread}"
+      "--text={text}",
+      "--thread={thread}"
     ]
   }
 }
