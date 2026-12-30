@@ -15,7 +15,12 @@ export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 
 export type Http = (
   url: string,
-  init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string; timeoutMs?: number },
+  init: {
+    method: "GET" | "POST" | "PATCH" | "PUT";
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  },
 ) => Promise<{ status: number; headers: Record<string, string>; text: string }>;
 
 export const realClock: Clock = {

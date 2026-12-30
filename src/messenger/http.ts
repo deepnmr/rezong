@@ -3,32 +3,49 @@ import type { Clock, Http } from "../types.ts";
 /** A messenger API refused or mangled a call; the message carries what the API said. */
 export class MessengerError extends Error {}
 
-const MAX_ATTEMPTS = 3;
-const DEFAULT_RETRY_SECONDS = 5;
+const MAX_ATTEMPTS = 5;
+const FIRST_WAIT_SECONDS = 1;
+const MAX_WAIT_SECONDS = 60;
+
+/** The wait the server asks for: the `retry-after` header or the body field, whichever is longer. */
+const askedSeconds = (headers: Record<string, string>, body: string): number => {
+  let inBody: unknown;
+  try {
+    const json = JSON.parse(body) as { retry_after?: unknown; parameters?: { retry_after?: unknown } } | null;
+    inBody = json?.parameters?.retry_after ?? json?.retry_after;
+  } catch {
+    // Not JSON: only the header can tell.
+  }
+  const given = [Number(headers["retry-after"]), Number(inBody)].filter((value) => Number.isFinite(value));
+  return Math.max(0, ...given);
+};
+
+/** Telegram puts the bot token into the address; errors end up in logs, so it is taken out. */
+const shown = (url: string): string => url.replace(/\/bot[^/]+\//, "/bot<token>/");
 
 /**
- * One HTTP call with messenger semantics: 429 waits `retry-after` seconds (default 5)
- * via the injected clock and retries up to 3 total attempts; any other non-2xx throws
- * `MessengerError` with the status and a body excerpt; a 2xx returns the body text.
+ * One HTTP call with messenger semantics: 429 and 5xx are tried again, up to 5 attempts in all.
+ * The wait is what the server asks for, else 1 s doubled per attempt; never over 60 s. Any other
+ * non-2xx throws `MessengerError` with the status and a body excerpt; a 2xx returns the body text.
  */
 export const request = async (
   http: Http,
   clock: Clock,
   url: string,
-  init: { method: "GET" | "POST"; headers?: Record<string, string>; body?: string },
+  init: Parameters<Http>[1],
+  attempts = MAX_ATTEMPTS,
 ): Promise<string> => {
   for (let attempt = 1; ; attempt++) {
     const response = await http(url, init);
     if (response.status >= 200 && response.status < 300) return response.text;
-    if (response.status === 429 && attempt < MAX_ATTEMPTS) {
-      const parsed = Number(response.headers["retry-after"]);
-      const seconds = Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_RETRY_SECONDS;
-      await clock.sleep(seconds * 1000);
-      continue;
+    const passing = response.status === 429 || response.status >= 500;
+    if (!passing || attempt >= attempts) {
+      const tried = passing && attempts > 1 ? ` after ${attempts} attempts` : "";
+      throw new MessengerError(
+        `${init.method} ${shown(url)} -> ${response.status}${tried}: ${response.text.slice(0, 200)}`,
+      );
     }
-    const excerpt = response.text.slice(0, 200);
-    if (response.status === 429)
-      throw new MessengerError(`${init.method} ${url} -> 429 after ${MAX_ATTEMPTS} attempts: ${excerpt}`);
-    throw new MessengerError(`${init.method} ${url} -> ${response.status}: ${excerpt}`);
+    const seconds = askedSeconds(response.headers, response.text) || FIRST_WAIT_SECONDS * 2 ** (attempt - 1);
+    await clock.sleep(Math.min(seconds, MAX_WAIT_SECONDS) * 1000);
   }
 };

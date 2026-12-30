@@ -43,6 +43,15 @@ describe("Discord.send", () => {
     expect(headers?.["content-type"]).toBe("application/json");
   });
 
+  test("a rate limit is waited out", async () => {
+    let calls = 0;
+    const http = fakeFetch(() => (++calls < 2 ? { status: 429, body: { retry_after: 1.5 } } : { body: { id: "9" } }));
+    const clock = fakeClock(0);
+    expect(await new Discord(http, clock, "T").send("C9", "hi", { edit: "9" })).toBe("9");
+    expect(http.requests.map((request) => request.method)).toEqual(["PATCH", "PATCH"]);
+    expect(clock.now()).toBe(1500);
+  });
+
   test("non-2xx throws MessengerError with status and excerpt", async () => {
     const http = fakeFetch(() => ({ status: 403, body: { message: "Missing Access" } }));
     const failure = new Discord(http, fakeClock(0), "T").send("C9", "hi");

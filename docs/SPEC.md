@@ -309,9 +309,11 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
 
 ## Messengers (`src/messenger/`)
 
-`http.ts`: `post(url, body, headers)` / `get(url, headers)` over injected fetch; non-2xx or
-`{ok:false}` (Slack) raise `MessengerError` with the API error string; 429 waits `retry-after`
-(max 3 tries).
+`http.ts`: `request(http, clock, url, init)` over injected fetch, used by all three platforms. A 429 or
+5xx is tried again, 5 attempts in all. The wait is what the server asks for (`retry-after` header, or
+`retry_after` / `parameters.retry_after` in the body; the longer one), else 1 s doubled per attempt;
+never over 60 s. Any other non-2xx, or `{ok:false}` (Slack, Telegram), raises `MessengerError` with the
+API error string. Errors never show the bot token of a Telegram address.
 
 - `slack.ts` (`https://slack.com/api`): `send(channel, text, {thread?, edit?})` via
   `chat.postMessage`/`chat.update` -> message `ts`; token from `REZONG_SLACK_TOKEN`, optional
