@@ -23,6 +23,8 @@ place yet, follow [references/setup.md](references/setup.md) before anything els
 ## Handling a request
 
 1. One messenger thread per job. Reply in the job's thread, never mix jobs in one thread.
+   On Telegram (a group with topics) and Discord open it with
+   `rezong thread <platform> create --to CHAT --name TITLE`; the printed id is the `--thread REF`.
 2. Turn the request into a written brief file (goal, inputs, deliverable, stop condition)
    and a done-signal text, then `rezong launch <key> --title T --brief FILE --done TEXT
    --thread REF`. Details, startup outcomes and the done-signal grammar are in
@@ -125,6 +127,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `heavy` | run a command under the heavy slot/load gate |
 | `send` | send or edit a messenger message; prints SENT <id> |
 | `react` | put the eyes reaction on a message to show it was seen; prints REACTED <id> |
+| `thread` | open, rename, close or reopen a job's thread; prints THREAD <action> <id> |
 | `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
 | `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |
 | `catalog` | list all commands, or print one usage block |

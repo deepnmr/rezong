@@ -1,4 +1,4 @@
-// The messenger commands of the CLI (`send`, `react`, `transcribe`). HTTP, clock, runner, environment and
+// The messenger commands of the CLI (`send`, `react`, `thread`, `transcribe`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -106,6 +106,42 @@ export const reactCommand = async (deps: MessengerDeps, args: readonly string[])
   else if (platform === "discord") await discordOf(deps, "react").react(values.thread || to, message);
   else throw new UsageError(`react: unknown platform "${platform}"\n${deps.usage}`);
   deps.print(`REACTED ${message}`);
+  return 0;
+};
+
+const THREAD_ACTIONS: readonly string[] = ["create", "rename", "close", "reopen"];
+
+/** `thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]` */
+export const threadCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
+  const platform = required(deps, args[0], "thread: <platform>");
+  const action = required(deps, args[1], "thread: <action>");
+  if (platform !== "telegram" && platform !== "discord")
+    throw new UsageError(`thread: only telegram and discord, not "${platform}" (on Slack a reply opens the thread)`);
+  if (!THREAD_ACTIONS.includes(action)) throw new UsageError(`thread: unknown action "${action}"\n${deps.usage}`);
+  const { values } = parseCommand({
+    args: args.slice(2),
+    options: { to: { type: "string" }, thread: { type: "string" }, name: { type: "string" } },
+    allowPositionals: true,
+  });
+  const to = required(deps, values.to, "thread: --to");
+  const name = action === "create" || action === "rename" ? required(deps, values.name, "thread: --name") : "";
+  let id = action === "create" ? "" : required(deps, values.thread, "thread: --thread");
+  if (platform === "telegram") {
+    const telegram = telegramOf(deps, "thread");
+    if (action === "create") id = String(await telegram.createThread(to, name));
+    else {
+      const { chat, topic } = telegramTarget(to, id);
+      if (topic === undefined) throw new UsageError(`thread: --thread names no topic, got "${id}"`);
+      if (action === "rename") await telegram.renameThread(chat, topic, name);
+      else await telegram.setThreadOpen(chat, topic, action === "reopen");
+    }
+  } else {
+    const discord = discordOf(deps, "thread");
+    if (action === "create") id = await discord.createThread(to, name);
+    else if (action === "rename") await discord.renameThread(id, name);
+    else await discord.setThreadOpen(id, action === "reopen");
+  }
+  deps.print(`THREAD ${action} ${id}`);
   return 0;
 };
 

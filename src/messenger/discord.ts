@@ -3,6 +3,14 @@ import { MessengerError, request } from "./http.ts";
 
 const API = "https://discord.com/api/v10";
 
+const PUBLIC_THREAD = 11;
+
+const idOf = (body: string, what: string): string => {
+  const { id } = JSON.parse(body) as { id?: string };
+  if (typeof id !== "string") throw new MessengerError(`discord: response has no ${what} id`);
+  return id;
+};
+
 /** Discord Bot API client: create / edit channel messages over an injected Http. */
 export class Discord {
   constructor(
@@ -24,9 +32,21 @@ export class Discord {
       // An empty parse list: the text never pings anyone, whatever @names it holds.
       { content: text, allowed_mentions: { parse: [] } },
     );
-    const json = JSON.parse(body) as { id?: string };
-    if (typeof json.id !== "string") throw new MessengerError(`discord: response has no message id`);
-    return json.id;
+    return idOf(body, "message");
+  }
+
+  /** Opens a public thread in a text channel and returns its id. */
+  async createThread(channelId: string, name: string): Promise<string> {
+    return idOf(await this.call("POST", `/channels/${channelId}/threads`, { name, type: PUBLIC_THREAD }), "thread");
+  }
+
+  async renameThread(threadId: string, name: string): Promise<void> {
+    await this.call("PATCH", `/channels/${threadId}`, { name });
+  }
+
+  /** Closing archives the thread; Discord opens it again by itself when someone writes in it. */
+  async setThreadOpen(threadId: string, open: boolean): Promise<void> {
+    await this.call("PATCH", `/channels/${threadId}`, { archived: !open });
   }
 
   /** Puts the eyes reaction on a message of a channel or thread. */

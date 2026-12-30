@@ -343,6 +343,11 @@ API error string. Errors never show the bot token of a Telegram address.
   `react <slack|telegram|discord> --to TARGET --message ID [--thread REF]` puts the eyes reaction on a
   message (`reactions.add`, `setMessageReaction`, `PUT .../reactions/<emoji>/@me`; Slack's
   `already_reacted` counts as done; only Discord needs the thread) and prints `REACTED <id>`;
+  `thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]` prints
+  `THREAD <action> <id>`; REF is the same as for `send`, and the id printed by `create` is one. Telegram: `createForumTopic`,
+  `editForumTopic`, `closeForumTopic`, `reopenForumTopic` (the bot needs the right to manage topics).
+  Discord: a public thread in the channel, then `PATCH /channels/<thread>` with `name` or `archived`;
+  Discord reopens an archived thread by itself when someone writes in it. On Slack a reply is the thread;
   `transcribe <file>` runs `hooks.transcribe` with `{file}` and prints its stdout; a nonzero exit or an
   output without text is an error (exit 1). `transcribe --telegram FILE_ID` first fetches the voice,
   audio or video note named by `voice=` (`getFile`, at most 20 MB) to
@@ -363,7 +368,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
-`INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
+`INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 
 ## Tests
 

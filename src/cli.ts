@@ -14,7 +14,7 @@ import { Herdr } from "./herdr.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
-import { reactCommand, sendCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
+import { reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
 import { inboundLoop, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
@@ -83,6 +83,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   react: {
     usage: "react <slack|telegram|discord> --to TARGET --message ID [--thread REF]",
     desc: "put the eyes reaction on a message to show it was seen; prints REACTED <id>",
+  },
+  thread: {
+    usage: "thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]",
+    desc: "open, rename, close or reopen a job's thread; prints THREAD <action> <id>",
   },
   inbound: {
     usage: "inbound telegram [--loop]",
@@ -458,6 +462,9 @@ const main = async (argv: string[]): Promise<number> => {
 
     case "react":
       return await reactCommand(messengerDeps, rest);
+
+    case "thread":
+      return await threadCommand(messengerDeps, rest);
 
     case "inbound": {
       const platform = needPos(cmd, rest, 0, "platform");

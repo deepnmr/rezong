@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { reactCommand, sendCommand, transcribeCommand, type MessengerDeps } from "../src/messenger/commands.ts";
+import { reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "../src/messenger/commands.ts";
 import type { ExecResult } from "../src/types.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
 
@@ -118,6 +118,65 @@ describe("react", () => {
   test("needs a message", async () => {
     const { deps, http } = setup(() => ({ body: {} }));
     await expect(reactCommand(deps, ["slack", "--to", "C1"])).rejects.toThrow("--message is required");
+    expect(http.requests).toEqual([]);
+  });
+});
+
+describe("thread", () => {
+  const seen = (http: { requests: { url: string; method: string; body?: string }[] }) =>
+    http.requests.map(({ url, method, body }) => [method, url.split("/").slice(4).join("/"), JSON.parse(body ?? "null")]);
+
+  test("telegram: create prints the topic id that send --thread takes; rename, close, reopen", async () => {
+    const { deps, http, lines } = setup((url) =>
+      url.endsWith("/createForumTopic")
+        ? { body: { ok: true, result: { message_thread_id: 31, name: "Job" } } }
+        : { body: { ok: true, result: true } },
+    );
+    const at = ["--to", "-100", "--thread", "31"];
+    expect(await threadCommand(deps, ["telegram", "create", "--to", "-100", "--name", "Job"])).toBe(0);
+    await threadCommand(deps, ["telegram", "rename", ...at, "--name", "Job 2"]);
+    await threadCommand(deps, ["telegram", "close", ...at]);
+    await threadCommand(deps, ["telegram", "reopen", ...at]);
+    const topic = { chat_id: "-100", message_thread_id: 31 };
+    expect(seen(http)).toEqual([
+      ["POST", "createForumTopic", { chat_id: "-100", name: "Job" }],
+      ["POST", "editForumTopic", { ...topic, name: "Job 2" }],
+      ["POST", "closeForumTopic", topic],
+      ["POST", "reopenForumTopic", topic],
+    ]);
+    expect(lines).toEqual(["THREAD create 31", "THREAD rename 31", "THREAD close 31", "THREAD reopen 31"]);
+  });
+
+  test("telegram: a ref as inbound prints it names the topic, a ref without a topic is refused", async () => {
+    const { deps, http, lines } = setup(() => ({ body: { ok: true, result: true } }));
+    await threadCommand(deps, ["telegram", "close", "--to", "-100", "--thread", "-100:31"]);
+    expect(seen(http)).toEqual([["POST", "closeForumTopic", { chat_id: "-100", message_thread_id: 31 }]]);
+    expect(lines).toEqual(["THREAD close -100:31"]);
+    await expect(threadCommand(deps, ["telegram", "close", "--to", "-100", "--thread", "-100"])).rejects.toThrow("no topic");
+  });
+
+  test("discord: a public thread in the channel; close and reopen set archived", async () => {
+    const { deps, http, lines } = setup(() => ({ body: { id: "T9" } }));
+    const at = ["--to", "C", "--thread", "T9"];
+    await threadCommand(deps, ["discord", "create", "--to", "C", "--name", "Job"]);
+    await threadCommand(deps, ["discord", "rename", ...at, "--name", "Job 2"]);
+    await threadCommand(deps, ["discord", "close", ...at]);
+    await threadCommand(deps, ["discord", "reopen", ...at]);
+    expect(seen(http)).toEqual([
+      ["POST", "v10/channels/C/threads", { name: "Job", type: 11 }],
+      ["PATCH", "v10/channels/T9", { name: "Job 2" }],
+      ["PATCH", "v10/channels/T9", { archived: true }],
+      ["PATCH", "v10/channels/T9", { archived: false }],
+    ]);
+    expect(lines[0]).toBe("THREAD create T9");
+  });
+
+  test("what is missing or unknown is refused before any request", async () => {
+    const { deps, http } = setup(() => ({ body: {} }));
+    await expect(threadCommand(deps, ["telegram", "create", "--to", "1"])).rejects.toThrow("--name is required");
+    await expect(threadCommand(deps, ["telegram", "close", "--to", "1"])).rejects.toThrow("--thread is required");
+    await expect(threadCommand(deps, ["discord", "delete", "--to", "1"])).rejects.toThrow('unknown action "delete"');
+    await expect(threadCommand(deps, ["slack", "create", "--to", "1", "--name", "x"])).rejects.toThrow("slack");
     expect(http.requests).toEqual([]);
   });
 });

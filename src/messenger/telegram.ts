@@ -51,6 +51,21 @@ export class Telegram {
     await this.call("setMessageReaction", { chat_id: chatId, message_id: messageId, reaction });
   }
 
+  /** Opens a forum topic and returns the id that `send` takes as `topic`. */
+  async createThread(chatId: string, name: string): Promise<number> {
+    const topic = await this.call<{ message_thread_id?: number }>("createForumTopic", { chat_id: chatId, name });
+    if (typeof topic.message_thread_id !== "number") throw new MessengerError("telegram createForumTopic: no topic id");
+    return topic.message_thread_id;
+  }
+
+  async renameThread(chatId: string, topic: number, name: string): Promise<void> {
+    await this.call("editForumTopic", { chat_id: chatId, message_thread_id: topic, name });
+  }
+
+  async setThreadOpen(chatId: string, topic: number, open: boolean): Promise<void> {
+    await this.call(open ? "reopenForumTopic" : "closeForumTopic", { chat_id: chatId, message_thread_id: topic });
+  }
+
   /** Fetches a file by the `file_id` of a message. Bots get files up to 20 MB. */
   async file(fileId: string): Promise<{ name: string; bytes: Uint8Array }> {
     const file = await this.call<{ file_unique_id?: string; file_path?: string }>("getFile", { file_id: fileId });
