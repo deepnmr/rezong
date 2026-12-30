@@ -263,13 +263,14 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
 
 - `freshness [--loop MIN]` (one tick without `--loop`): for each lane with status `working` or
   `not-done`, skip panes in `ignorePanes`/foreign `workspaces`; a pane whose agent is `working` counts
-  as activity. Otherwise, with quiet = now - max(lastActivityAt, last report time):
+  as activity (`lastActivityAt` = now). Nudging and posting run on separate clocks. With
+  quiet = now - max(lastActivityAt, last report time):
   - quiet > nudgeAfterMin and > nudgeAfterMin since lastNudgeAt: prompt the lane
     ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`, record (also when unconfirmed).
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
-  - quiet > postAfterMin and a report exists newer than lastPostedReportAt: run `hooks.threadReply`
-    with the report text, print `POSTED <key>`; without any report print `NO-REPORT <key>` once per
-    threshold crossing.
+  - the last report is older than postAfterMin and newer than lastPostedReportAt, whether or not the
+    agent is working: run `hooks.threadReply` with the report text, print `POSTED <key>`.
+  - quiet > postAfterMin and no report at all: print `NO-REPORT <key>`, once per postAfterMin.
   - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,
     once per pause (counted in the lane's `pausedWork`); it stays paused and nothing is sent to it.
   - a lane whose pane is gone prints `LOST <key>` (once; recorded in history).

@@ -160,6 +160,27 @@ describe("freshness", () => {
     expect(await freshnessTick(deps)).toEqual([]);
   });
 
+  test("a lane that stays at work still gets its last report posted, without a nudge", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), {
+      hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },
+    });
+    world.commands["reply T1 which one?"] = 0;
+    addPane(world, "w:p1", "working");
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    await deps.journal.report("alpha", "question", "which one?", T0);
+
+    const lines: string[] = [];
+    for (let minute = 5; minute <= 120; minute += 5) {
+      clock.advance(5 * MIN);
+      lines.push(...(await freshnessTick(deps)));
+    }
+    expect(lines).toEqual(["POSTED alpha"]);
+    expect(world.prompts).toEqual([]);
+    const lane = await deps.registry.read("alpha");
+    expect(lane?.lastActivityAt).toBe(T0 + 120 * MIN);
+    expect(lane?.lastPostedReportAt).toBe(T0 + 25 * MIN);
+  });
+
   test("NO-REPORT when no report exists, at most once per window", async () => {
     const { deps, world, clock } = makeDeps(newWorld());
     addPane(world, "w:p1", "idle");

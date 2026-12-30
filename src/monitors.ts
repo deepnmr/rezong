@@ -45,8 +45,9 @@ const pausedLines = async (registry: Registry, lane: Lane, pane: Pane): Promise<
 
 /**
  * One freshness sweep over lanes with status `working` or `not-done`.
- * Nudges quiet lanes, posts their latest report through `hooks.threadReply`,
- * and reports lanes whose pane vanished (once, recorded in history).
+ * Two clocks run: a lane whose agent is not at work is nudged when it goes quiet, and the
+ * latest report is posted through `hooks.threadReply` once it is old enough, at work or not.
+ * Lanes whose pane vanished are reported once, recorded in history.
  * Of paused lanes it only reports those that work all the same.
  */
 export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
@@ -85,15 +86,11 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
     }
     if (config.workspaces.length > 0 && !config.workspaces.includes(pane.workspaceId)) continue;
 
-    if (pane.agentStatus === "working") {
-      await registry.update(key, (fresh) => ({ ...fresh, lastActivityAt: Math.max(fresh.lastActivityAt, now) }));
-      continue;
-    }
-
+    const atWork = pane.agentStatus === "working";
     const report = await journal.lastReport(lane.key);
     const reportAt = report ? Date.parse(report.at) : 0;
-    const quiet = now - Math.max(lane.lastActivityAt, reportAt);
-    const marks: Pick<Lane, "lastNudgeAt" | "lastPostedReportAt"> = {};
+    const quiet = atWork ? 0 : now - Math.max(lane.lastActivityAt, reportAt);
+    const patch: Partial<Lane> = atWork ? { lastActivityAt: now } : {};
 
     if (quiet > nudgeMs && now - (lane.lastNudgeAt ?? 0) > nudgeMs) {
       const text =
@@ -102,26 +99,32 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
       const delivery = await deliver(herdr, lane.pane, text);
       lines.push(...delivery.lines);
       if (delivery.outcome !== "failed") {
-        marks.lastNudgeAt = now;
+        patch.lastNudgeAt = now;
         lines.push(`NUDGED ${lane.key} delivery=${delivery.outcome}`);
       }
     }
 
-    if (quiet > postMs) {
-      if (report && reportAt > (lane.lastPostedReportAt ?? 0)) {
+    if (report) {
+      if (now - reportAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
         if (config.hooks.threadReply) {
           await run(fill(config.hooks.threadReply, { thread: lane.thread ?? "", text: report.text }));
         }
-        marks.lastPostedReportAt = now;
+        patch.lastPostedReportAt = now;
         lines.push(`POSTED ${lane.key}`);
-      } else if (!report && now - (lane.lastPostedReportAt ?? 0) > postMs) {
-        // At most one NO-REPORT per postAfterMin window: remember the check time.
-        marks.lastPostedReportAt = now;
-        lines.push(`NO-REPORT ${lane.key}`);
       }
+    } else if (quiet > postMs && now - (lane.lastPostedReportAt ?? 0) > postMs) {
+      // At most one NO-REPORT per postAfterMin window: remember the check time.
+      patch.lastPostedReportAt = now;
+      lines.push(`NO-REPORT ${lane.key}`);
     }
 
-    if (Object.keys(marks).length > 0) await registry.update(key, (fresh) => ({ ...fresh, ...marks }));
+    if (Object.keys(patch).length === 0) continue;
+    // The lane may have reported or claimed while its prompt or hook ran: only the marks change, on its newest state.
+    await registry.update(key, (fresh) => ({
+      ...fresh,
+      ...patch,
+      lastActivityAt: Math.max(fresh.lastActivityAt, patch.lastActivityAt ?? 0),
+    }));
   }
   return lines;
 };
