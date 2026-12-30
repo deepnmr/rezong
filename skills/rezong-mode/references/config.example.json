@@ -1,0 +1,39 @@
+{
+  "stateDir": "~/.rezong/state",
+  "laneWorkspace": "ws-a1b2c3",
+  "workspaces": ["ws-a1b2c3"],
+  "ignorePanes": [],
+  "leadPane": "pane-d4e5f6",
+  "defaultCwd": "~/project",
+  "agentCommand": ["nmr", "--model", "{model}", "{prompt}"],
+  "defaultModel": "anthropic/claude-fable-5",
+  "launchKeywords": "ulw set goal and work",
+  "startupWaitSeconds": 180,
+  "sessionsDir": "~/.numaru/agent/sessions",
+  "nudgeAfterMin": 15,
+  "postAfterMin": 20,
+  "closeAfterMin": 5,
+  "heavySlots": 2,
+  "heavyMaxLoad": 80,
+  "deadPanePatterns": ["has stopped", "no suitable jobs"],
+  "guard": {
+    "loadAlert": 150,
+    "loadOk": 80,
+    "memFreeMinPct": 20,
+    "diskFreeMinGb": 50,
+    "panesMax": 20
+  },
+  "hooks": {
+    "threadReply": [
+      "rezong",
+      "send",
+      "telegram",
+      "--to",
+      "-1001234567890",
+      "--text",
+      "{text}",
+      "--thread",
+      "{thread}"
+    ]
+  }
+}

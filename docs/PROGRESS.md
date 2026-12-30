@@ -1,0 +1,54 @@
+# 진행 상황 (클린 재구현)
+
+2026-12-30. main 은 처음부터 다시 쓴 MIT 구현이다(단, 2026.12.30-3 까지는 아바타와 src/config.ts 에 SUL 원본에서 온 것이 있었다. 아래 2026.12.30-4 참고). 이전 SUL 포크는 로컬
+`sul-fork` 브랜치에만 있고 배포 대상이 아니다. 명세는 docs/SPEC.md, 그 전 과정은 이 문서에만 있다.
+
+## 완료
+
+- 명세(docs/SPEC.md)와 기반(config/types/fakes)을 직접 작성, 모듈 10개는 명세 기반으로 병렬 구현
+  (herdr 어댑터, registry/journal/worklog, signals, sessions, messenger 4종, launch/adopt,
+  flow(claim/object/close/watch)/pause, monitors/heavy, CLI+sync/boot, 스킬 문서).
+- 구현 규칙: 업스트림 소스(.upstream, ~/.rezong/src, sul-fork) 열람 금지, 셸 문자열 금지(argv만),
+  시험은 전부 가짜 runner/clock/fetch 로 network·실프로세스 없음.
+- 검증: `bun test` 154/154, `bun run typecheck` 깨끗함. `catalog` 23개 명령이 SKILL.md 표와 일치.
+  `launch --dry-run` 으로 조립된 브리프·footer·argv 확인.
+
+## dori 대비 범위 (의도된 차이)
+
+- 지원 런타임: herdr 전용(누마루가 herdr에 상태를 직접 보고). hc·omo-host 없음.
+- 포함: launch/adopt/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
+  freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord),
+  inbound telegram, transcribe 훅.
+- 미포함(로드맵): lessons, memory 노트, verify-pr, slack inbound/presence, supervision 예산,
+  리드 하니스(up/duty/backlog/merge 게이트), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
+- 전달 경로 단순화: 텍스트 전달은 `herdr agent prompt --wait` 한 가지(화면 diff 재전송 없음).
+
+## 검증(설치·연동) 기록 (2026-12-30)
+
+- `npm pack` -> rezong-2026.12.30-2.tgz; 샌드박스 홈에서 `bun add -g file:...` 로 설치하면
+  `rezong`/`dori` bin 이 생기고 catalog·can-launch 동작.
+- 누마루 층: `nmr layers --layer <repo> --trust-layer` -> `ready rezong 2026.12.30-2 level 2`;
+  격리 세션에서 rezong-mode 스킬 인식 확인.
+- 실전 레인 왕복(herdr w6 + nmr --yolo, 상태는 /tmp 격리): launch -> STARTUP_OK(누마루 goal 엔트리로
+  확인) -> 레인이 파일 작성·checkpoint·claim-done -> sync 가 세션 id 식별 -> close 가 file·cmd 두 신호를
+  생중계 검증하고 탭 정리.
+- 실측으로 고친 herdr 어댑터 사실: tab id 는 root_pane/tab 안에 있음; pane run·send-keys 는 성공 시
+  출력이 없음; pane read 는 평문(+--lines); pane run 은 인자를 공백으로 이어 셸에 타이핑하므로
+  셸 인용을 직접 한다(shellQuote).
+
+## 남은 일
+
+- 2026-12-30: `npm publish --tag latest` 로 rezong@2026.12.30-2 배포 완료(웹 OTP 인증).
+  공개 레지스트리에서 `bun add -g rezong` 설치와 rezong/dori bin 동작 확인.
+  주의: bin 경로에 `./` 접두사가 있으면 npm 이 bin 을 제거한다(접두사 없이 적을 것).
+- slack/discord 실연동과 telegram inbound 실연동은 토큰 없이 단위시험만.
+- 로드맵(위 '미포함' 항목)과 hc 지원은 후속.
+- 2026.12.30-3: herdr 가 누마루 창에 `agent prompt` 를 거부(`agent_not_ready`)해 object-done·pause·resume·watch·freshness 의
+  글이 레인에 닿지 않던 결함을 고침. 실제 herdr 에서 object-done 전달과 일하는 레인의 pause 를 확인. 목표가 없는 레인은
+  resume 뒤 스스로 이어 가지 않으므로 리드가 말을 걸어야 한다.
+- 2026.12.30-4: 도리(SUL)에서 온 것 두 가지를 뺐다. (1) 아바타: `dori-avatar.png` 와 같은 파일이던 것을 레종 고유 그림
+  (헤드셋을 한 검은 고양이, 이미지 모델로 새로 생성)으로 교체. (2) `src/config.ts`: 도리의 config.ts 와 같은 줄이 많아
+  표 하나에서 타입·기본값·읽기를 끌어내는 구조로 다시 썼다(설정 키와 동작은 그대로, 옛 것과 339가지 입력 결과 일치).
+  레인 footer·README·SKILL.md 의 비슷한 문장과 세션 읽기 함수도 다시 썼다. 다음 검토에서 볼 작은 겹침(이름, 시험 틀,
+  출력 문구)은 남아 있다.
+  그 전 git 이력은 2026-12-30 에 걷어 내고 이 판의 내용으로 이력을 새로 시작했다. 옛 것이 든 npm 2026.12.30-2·-3 은 지우기로 했다.

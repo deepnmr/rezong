@@ -1,0 +1,217 @@
+import { readFile } from "node:fs/promises";
+import { freemem, loadavg, totalmem } from "node:os";
+
+import { fill, type RezongConfig } from "./config.ts";
+import type { Herdr, Pane } from "./herdr.ts";
+import type { Journal } from "./journal.ts";
+import { type Lane, Registry } from "./registry.ts";
+import type { Clock, Runner } from "./types.ts";
+
+/** One sample of the host: 1-minute load, free memory percent, free disk gigabytes. */
+export type HostSample = { load1: number; memFreePct: number; diskFreeGb: number };
+
+export type MonitorDeps = {
+  config: RezongConfig;
+  herdr: Herdr;
+  registry: Registry;
+  journal: Journal;
+  clock: Clock;
+  run: Runner;
+  /** Host sampler; tests inject a sync one, `realHost` returns an async one. */
+  host: () => HostSample | Promise<HostSample>;
+};
+
+const MINUTE = 60_000;
+const LOST_NOTE = "LOST";
+const PROMPT_TIMEOUT_MS = 15_000;
+
+const skippedByConfig = (config: RezongConfig, pane: Pane): boolean =>
+  config.ignorePanes.includes(pane.paneId) ||
+  (config.workspaces.length > 0 && !config.workspaces.includes(pane.workspaceId));
+
+/**
+ * One freshness sweep over lanes with status `working` or `not-done`.
+ * Nudges quiet lanes, posts their latest report through `hooks.threadReply`,
+ * and reports lanes whose pane vanished (once, recorded in history).
+ */
+export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
+  const { config, herdr, registry, journal, clock, run } = deps;
+  const now = clock.now();
+  const nudgeMs = config.nudgeAfterMin * MINUTE;
+  const postMs = config.postAfterMin * MINUTE;
+  const panes = await herdr.panes();
+  const lines: string[] = [];
+
+  for (const lane of await registry.list()) {
+    if (lane.status !== "working" && lane.status !== "not-done") continue;
+    if (config.ignorePanes.includes(lane.pane)) continue;
+
+    const pane = panes.find((item) => item.paneId === lane.pane);
+    if (!pane) {
+      if (!lane.history.some((item) => item.note === LOST_NOTE)) {
+        await registry.write({
+          ...lane,
+          history: [...lane.history, { at: new Date(now).toISOString(), status: lane.status, note: LOST_NOTE }],
+        });
+        lines.push(`LOST ${lane.key}`);
+      }
+      continue;
+    }
+    if (config.workspaces.length > 0 && !config.workspaces.includes(pane.workspaceId)) continue;
+
+    if (pane.agentStatus === "working") {
+      await registry.write({ ...lane, lastActivityAt: now });
+      continue;
+    }
+
+    const report = await journal.lastReport(lane.key);
+    const reportAt = report ? Date.parse(report.at) : 0;
+    const quiet = now - Math.max(lane.lastActivityAt, reportAt);
+    let next: Lane = lane;
+    let dirty = false;
+
+    if (quiet > nudgeMs && now - (lane.lastNudgeAt ?? 0) > nudgeMs) {
+      const text =
+        `Reminder: you are the ${lane.key} lane. ` +
+        `Report with: rezong report ${lane.key} --kind milestone --text "..."`;
+      try {
+        await herdr.prompt(lane.pane, text, PROMPT_TIMEOUT_MS);
+        next = { ...next, lastNudgeAt: now };
+        dirty = true;
+        lines.push(`NUDGED ${lane.key}`);
+      } catch (error) {
+        lines.push(`PROMPT_FAIL ${lane.pane} ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+
+    if (quiet > postMs) {
+      if (report && reportAt > (lane.lastPostedReportAt ?? 0)) {
+        if (config.hooks.threadReply) {
+          await run(fill(config.hooks.threadReply, { thread: lane.thread ?? "", text: report.text }));
+        }
+        next = { ...next, lastPostedReportAt: now };
+        dirty = true;
+        lines.push(`POSTED ${lane.key}`);
+      } else if (!report && now - (lane.lastPostedReportAt ?? 0) > postMs) {
+        // At most one NO-REPORT per postAfterMin window: remember the check time.
+        next = { ...next, lastPostedReportAt: now };
+        dirty = true;
+        lines.push(`NO-REPORT ${lane.key}`);
+      }
+    }
+
+    if (dirty) await registry.write(next);
+  }
+  return lines;
+};
+
+/**
+ * One dead-pane sweep: an agent pane with no status or `unknown` whose screen tail
+ * matches a dead pattern on two consecutive ticks is reported. `state` carries the
+ * first sightings between ticks; a healthy sighting clears the entry.
+ */
+export const deadPanesTick = async (deps: MonitorDeps, state: Map<string, number>): Promise<string[]> => {
+  const { config, herdr } = deps;
+  const lines: string[] = [];
+  for (const pane of await herdr.agents()) {
+    if (skippedByConfig(config, pane)) continue;
+    const suspectStatus = pane.agentStatus === undefined || pane.agentStatus === "unknown";
+    const tail = suspectStatus ? await herdr.read(pane.paneId, 5) : "";
+    const dead = suspectStatus && config.deadPanePatterns.some((pattern) => tail.includes(pattern));
+    if (!dead) {
+      state.delete(pane.paneId);
+      continue;
+    }
+    const seen = state.get(pane.paneId) ?? 0;
+    state.set(pane.paneId, seen + 1);
+    if (seen >= 1) lines.push(`DEAD_PANE ${pane.paneId}`);
+  }
+  return lines;
+};
+
+const guardReasons = (config: RezongConfig, sample: HostSample, paneCount: number): string[] => {
+  const { guard } = config;
+  const reasons: string[] = [];
+  if (sample.load1 > guard.loadAlert) reasons.push(`load1 ${sample.load1}>${guard.loadAlert}`);
+  if (sample.memFreePct < guard.memFreeMinPct) reasons.push(`mem ${sample.memFreePct}%<${guard.memFreeMinPct}%`);
+  if (sample.diskFreeGb < guard.diskFreeMinGb) reasons.push(`disk ${sample.diskFreeGb}GB<${guard.diskFreeMinGb}GB`);
+  if (paneCount > guard.panesMax) reasons.push(`panes ${paneCount}>${guard.panesMax}`);
+  return reasons;
+};
+
+/** One guard sample; prints only on transitions against the previous tick's state. */
+export const guardTick = async (
+  deps: MonitorDeps,
+  last: { alert: boolean; busy: boolean },
+): Promise<{ lines: string[]; next: { alert: boolean; busy: boolean } }> => {
+  const sample = await deps.host();
+  const paneCount = (await deps.herdr.panes()).length;
+  const reasons = guardReasons(deps.config, sample, paneCount);
+  const alert = reasons.length > 0;
+  const busy = sample.load1 > deps.config.guard.loadOk;
+  const lines: string[] = [];
+  if (alert !== last.alert) lines.push(alert ? `HOST_GUARD ALERT ${reasons.join(", ")}` : "HOST_GUARD CLEAR");
+  if (busy !== last.busy) lines.push(busy ? "COMPUTE_BUSY" : "COMPUTE_READY");
+  return { lines, next: { alert, busy } };
+};
+
+/** Launch admission: HOLD on memory, disk or pane-count breaches; CPU load never holds. */
+export const canLaunch = async (deps: MonitorDeps): Promise<{ lines: string[]; code: 0 | 4 }> => {
+  const sample = await deps.host();
+  const paneCount = (await deps.herdr.panes()).length;
+  const { guard } = deps.config;
+  const reasons: string[] = [];
+  if (sample.memFreePct < guard.memFreeMinPct) reasons.push(`mem ${sample.memFreePct}%<${guard.memFreeMinPct}%`);
+  if (sample.diskFreeGb < guard.diskFreeMinGb) reasons.push(`disk ${sample.diskFreeGb}GB<${guard.diskFreeMinGb}GB`);
+  if (paneCount > guard.panesMax) reasons.push(`panes ${paneCount}>${guard.panesMax}`);
+  return reasons.length > 0 ? { lines: [`HOLD ${reasons.join(", ")}`], code: 4 } : { lines: ["CAN_LAUNCH"], code: 0 };
+};
+
+const parseVmStat = (out: string): number | undefined => {
+  const pageSize = Number(/page size of (\d+)/.exec(out)?.[1] ?? 4096);
+  const free = Number(/Pages free:\s+(\d+)/.exec(out)?.[1]);
+  const inactive = Number(/Pages inactive:\s+(\d+)/.exec(out)?.[1]);
+  if (!Number.isFinite(free) || !Number.isFinite(inactive)) return undefined;
+  return (((free + inactive) * pageSize) / totalmem()) * 100;
+};
+
+const parseMeminfo = (text: string): number | undefined => {
+  const available = Number(/MemAvailable:\s+(\d+)/.exec(text)?.[1]);
+  const total = Number(/MemTotal:\s+(\d+)/.exec(text)?.[1]);
+  if (!Number.isFinite(available) || !Number.isFinite(total) || total <= 0) return undefined;
+  return (available / total) * 100;
+};
+
+/**
+ * The default host sampler. Load from `os.loadavg()`; free memory from `vm_stat`
+ * (darwin) or `/proc/meminfo` (linux) falling back to `os.freemem`; free disk from
+ * `df -k <stateDir>`. `df` and `vm_stat` go through the runner so tests could fake
+ * them, though tests normally inject a host function directly.
+ */
+export const realHost = (run: Runner, stateDir: string) => async (): Promise<HostSample> => {
+  const load1 = loadavg()[0] ?? 0;
+
+  let memFreePct = (freemem() / totalmem()) * 100;
+  if (process.platform === "darwin") {
+    const vm = await run(["vm_stat"]);
+    if (vm.code === 0) memFreePct = parseVmStat(vm.out) ?? memFreePct;
+  } else if (process.platform === "linux") {
+    try {
+      memFreePct = parseMeminfo(await readFile("/proc/meminfo", "utf8")) ?? memFreePct;
+    } catch {
+      // No /proc/meminfo: keep the os.freemem estimate.
+    }
+  }
+
+  // Unknown disk space must not raise a false alert.
+  let diskFreeGb = Number.POSITIVE_INFINITY;
+  const df = await run(["df", "-k", stateDir]);
+  if (df.code === 0) {
+    const rows = df.out.split("\n").filter((line) => line.trim() !== "");
+    const columns = rows[rows.length - 1]?.split(/\s+/) ?? [];
+    const availKb = Number(columns[3]);
+    if (Number.isFinite(availKb)) diskFreeGb = availKb / 1024 / 1024;
+  }
+
+  return { load1, memFreePct, diskFreeGb };
+};

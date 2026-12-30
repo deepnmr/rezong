@@ -1,0 +1,11 @@
+{
+  "name": "rezong",
+  "version": "2026.12.30-4",
+  "level": 2,
+  "engine": "^1.5.0",
+  "requires": {
+    "numaru": ">=2026.12.28-1"
+  },
+  "main": "layer.ts",
+  "description": "Rezong on numaru: the rezong-mode skill and its lane CLI as a layer above the numaru work layer"
+}

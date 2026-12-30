@@ -1,0 +1,39 @@
+{
+  "name": "rezong",
+  "version": "2026.12.30-4",
+  "description": "An always-on messenger coding agent: it takes requests over Slack, Telegram or Discord, runs each job in its own numaru (nmr) session inside a herdr tab, and closes a lane only when the done signals read back live.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "rezong": "src/cli.ts",
+    "dori": "src/cli.ts"
+  },
+  "files": [
+    "src",
+    "skills",
+    "docs",
+    "layer.json",
+    "layer.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepnmr/rezong.git"
+  },
+  "homepage": "https://github.com/deepnmr/rezong#readme",
+  "bugs": {
+    "url": "https://github.com/deepnmr/rezong/issues"
+  }
+}

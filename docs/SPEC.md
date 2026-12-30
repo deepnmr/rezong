@@ -1,0 +1,260 @@
+# Rezong specification
+
+Rezong turns one coding-agent session (the lead) into an always-on messenger agent. The owner talks to one
+bot on Slack, Telegram or Discord. The lead hands each job to a lane: a numaru (`nmr`) session in its own
+herdr tab. Rezong tracks every lane in a registry and closes a lane only after its done signals read back
+live. This document is the complete behavioral contract; the code and tests follow it.
+
+This is an original implementation (MIT). It is feature-inspired by the dori concept but written from
+scratch against the herdr CLI and numaru session formats documented below.
+
+## Platform
+
+- Bun >= 1.5, TypeScript, no runtime dependencies.
+- External programs: `herdr` (sessions live in it), `gh` (merged/closed signals), `npm` (published signal),
+  `nmr` (the default agent). All invoked as argv arrays, never shell strings.
+- Every module takes its process runner, clock and HTTP as arguments so tests run without processes,
+  time or network (see `test/fakes.ts`).
+
+## Config
+
+`~/.rezong/config.json`, overridden by `REZONG_CONFIG`. Every field optional; unknown fields are ignored
+(forward/backward compatibility). `REZONG_STATE_DIR` and `REZONG_LEAD_PANE` override the file. Each
+`REZONG_*` variable falls back to the same name with the `DORI_*` prefix.
+
+| key | default | meaning |
+|---|---|---|
+| stateDir | `~/.rezong/state` | registry and journals |
+| laneWorkspace | `""` | herdr workspace id for new lane tabs ("" = herdr's default placement) |
+| workspaces | `[]` | restrict sweeps (`sync`, `freshness`, `dead-panes`) to these workspace ids; empty = all |
+| ignorePanes | `[]` | pane ids sweeps never touch |
+| leadPane | `""` | the lead's own pane id; lanes are told to report here |
+| defaultCwd | home | where lanes start when `--cwd` is not given |
+| agentCommand | `["nmr","--model","{model}","{prompt}"]` | argv template; `{model}` and `{prompt}` are replaced as whole arguments |
+| defaultModel | `"anthropic/claude-fable-5"` | used when `launch --model` is absent |
+| launchKeywords | `"ulw set goal and work"` | prepended to the lane prompt |
+| startupWaitSeconds | `180` | how long `launch` waits for a ready agent and an active goal |
+| sessionsDir | `~/.numaru/agent/sessions` | numaru session store, for the goal check and session ids |
+| nudgeAfterMin / postAfterMin | `15` / `20` | freshness thresholds |
+| closeAfterMin | `5` | minutes between a done claim and the automatic close in `watch` |
+| heavySlots | `2` | concurrent `heavy` jobs |
+| heavyMaxLoad | `80` | no new heavy job above this 1-minute load |
+| deadPanePatterns | `["has stopped","no suitable jobs"]` | screen substrings that mark a dead agent pane |
+| guard | `{loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20}` | host thresholds |
+| hooks | `{}` | `threadReply`, `threadDone`, `transcribe`: argv templates with `{thread}`, `{text}`, `{key}`, `{file}` |
+
+`~` and `~/` expand to the home directory in `stateDir`, `defaultCwd`, `sessionsDir`.
+A malformed config file is a hard error (`ConfigError`), a missing one uses the defaults.
+Values of the wrong type fall back to the default for that key.
+
+## herdr adapter (`src/herdr.ts`)
+
+All calls are `herdr <args>` through the runner; stdout is JSON `{"id":..., "result":{...}}`.
+A nonzero exit or unparsable output throws `HerdrError` with the argv and stderr.
+
+- `panes()` -> `herdr pane list` -> `result.panes[]`: `{pane_id, workspace_id, agent?, agent_status?}`.
+- `agents()` -> `herdr agent list` -> `result.agents[]`: `{pane_id, tab_id, workspace_id, agent, agent_status, cwd, terminal_title}`.
+- `read(paneId, lines)` -> `herdr pane read <id>` -> `result.content` (string); return the last `lines` non-empty-trimmed-right lines joined.
+- `tabCreate({workspaceId?, cwd, label, env})` -> `herdr tab create --no-focus --cwd <cwd> --label <label> [--workspace <id>] [--env K=V ...]` -> `{tabId: result.tab_id, paneId: result.root_pane.pane_id}`.
+- `run(paneId, argv)` -> `herdr pane run <id> <argv...>`: starts the agent in the tab's pane.
+- `prompt(paneId, text, timeoutMs)` -> `herdr agent prompt <id> <text> --wait --until idle --until working --until blocked --until done --timeout <ms>`; returns the observed state string, or `"unconfirmed"` on timeout (exit nonzero whose stderr mentions timeout), rethrows otherwise. This is the ONE delivery path for text to an agent. herdr refuses `agent prompt` with the error code `agent_not_ready`, before any input is sent, for agents it does not recognise as ready, which includes every numaru lane. Only on that code, and only while `agent list` shows a numaru agent as `idle`, `working` or `done` and `pane process-info` shows a foreground process group other than the shell's that holds `nmr`, the text (control characters and newlines turned into spaces) is typed with `herdr pane send-text`, followed after 400 ms and a repeat of both checks by `send-keys Enter`, and the status seen before typing is returned. In any other state (a shell would run the text, a `blocked` agent would take it as an answer) nothing is typed and the error is rethrown; if that state appears after typing, only `Enter` is withheld and a "not submitted" error is thrown.
+- `waitAgent(paneId, states, timeoutMs)` -> `herdr agent wait <id> --until s... --timeout ms` -> state or `"unconfirmed"`.
+- `sendKeys(paneId, keys)` -> `herdr pane send-keys <id> <keys>` (used for `escape` to stop a running turn after a verified pause, and for `Enter` in the fallback of `prompt`).
+- `tabClose(tabId)` -> `herdr tab close <id>`.
+- `agentStatus(paneId)`: from `agents()`; `undefined` when the pane has no agent entry.
+
+Statuses herdr reports: `idle | working | blocked | done | unknown`. numaru reports idle/working/blocked
+itself over the herdr socket; `done` and `unknown` come from herdr's own lifecycle view.
+
+## Registry (`src/registry.ts`)
+
+One JSON file per lane: `<stateDir>/lanes/<key>.json`, written atomically (tmp + rename). Keys match
+`/^[a-z0-9][a-z0-9-]{0,63}$/` and must not be `lead`.
+
+```ts
+type Lane = {
+  key: string; title: string; thread?: string;      // messenger thread ref, opaque to rezong
+  brief: string; done: string;                      // brief path and done-signal text
+  cwd: string; model: string;
+  pane: string; tab: string;                        // herdr ids
+  openedAt: string;                                 // ISO
+  status: "working" | "paused" | "done-claimed" | "not-done" | "closed";
+  pausedFrom?: "working" | "not-done";
+  claim?: { at: string; evidence: string };
+  objection?: { at: string; reason: string };
+  lastActivityAt: number;                           // ms; set by launch, report, nudge delivery
+  lastNudgeAt?: number; lastPostedReportAt?: number;
+  history: { at: string; status: Lane["status"]; note?: string }[];
+};
+```
+
+API: `write(lane)`, `read(key) -> Lane | null`, `list() -> Lane[]` (sorted by key), `remove(key)`
+(only used by tests). Status changes always append to `history`.
+
+## Journals (`src/journal.ts`)
+
+- Reports: `<stateDir>/lanes/<key>.reports.jsonl`, lines `{at, kind, text}` with
+  `kind: milestone|blocker|question|halted|done`. `report(key, kind, text)` appends (fsync) and returns
+  the display line `[REPORT] <key> | <kind> | <text>`; it also bumps the lane's `lastActivityAt` when
+  the lane exists.
+- Checkpoints: `<stateDir>/lanes/<key>.checkpoints.jsonl`, lines
+  `{at, step, result, evidence: string[], remoteEffects: string[]}`. `checkpoint(...)` is idempotent:
+  a line whose `step` already exists is accepted silently when `result` and `evidence` are identical and
+  refused (`CheckpointConflict`) otherwise. `checkpoints(key)` lists them.
+- Worklog: `<stateDir>/worklog.jsonl`, lines are events
+  `{at, op: "add"|"note"|"close", id, title?, source?, text?, result?}`; the current view folds the
+  events. Ids are 8 hex chars from a counter+time hash. `worklogAdd(title, source)`,
+  `worklogNote(id, text)`, `worklogClose(id, result)`, `worklogList(openOnly)`,
+  `worklogFind(substr)`.
+
+## Done signals (`src/signals.ts`)
+
+The lane's `done` text is a list of signals separated by `" and "`. Each signal is one of:
+
+| form | verified by |
+|---|---|
+| `merged <owner>/<repo>#<n>` | `gh pr view <n> --repo <owner>/<repo> --json state,mergedAt` -> state MERGED |
+| `closed <owner>/<repo>#<n>` | `gh issue view <n> --repo <owner>/<repo> --json state` -> state CLOSED |
+| `published <name>@<version>` | `npm view <name>@<version> version` -> prints exactly the version |
+| `file <absolute path>` | the file exists |
+| `cmd <shell words...>` | `sh -c <text>` exits 0 |
+
+`parseDone(text)` returns the signals or the list of syntax errors (unknown head, relative path,
+malformed repo ref). `verify(signals, runner)` runs every check live and returns
+`{signal, ok, detail}[]`; nothing is cached.
+
+## Launch (`src/launch.ts`)
+
+`launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M] [--cwd DIR] [--dry-run]`
+
+1. Refuse a registered key, a missing brief file, done-syntax errors, or (unless herdr) a pane-less host.
+2. Assemble the lane brief at `<stateDir>/lanes/<key>.brief.md`: the owner's brief verbatim, then a
+   footer block that tells the lane its key, thread, done signals, how to report
+   (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
+   (`rezong claim-done <key> --evidence ...`), and that the lead pane is `leadPane`. The footer names the
+   absolute CLI (`bun <abs cli.ts>`), and the env already carries `REZONG_CONFIG`/`REZONG_STATE_DIR`.
+3. Prompt text: `<launchKeywords>. You are the <key> lane. Your job is written in
+   <absolute assembled brief path>: read all of it, then carry it out.`
+4. `--dry-run` prints the assembled brief and the argv and stops.
+5. `tabCreate({workspaceId: laneWorkspace || undefined, cwd, label: key, env: {REZONG_CONFIG, REZONG_STATE_DIR}})`,
+   register the lane (`status working`), then `run(pane, fill(agentCommand))` with the prompt as the
+   `{prompt}` argument.
+6. Startup check, polling every 10 s until `startupWaitSeconds` from the start (first poll after 15 s):
+   - the lane claimed done (registry `claim` set) -> `STARTUP_DONE <key>` (exit 0);
+   - pane vanished and no claim -> `STARTUP_ERROR <key>: pane gone` (exit 3);
+   - agent status `idle|working|blocked` AND the numaru goal for this lane is active -> `STARTUP_OK <key> <pane>` (exit 0);
+   - timeout with ready status but no goal -> `STARTUP_NO_GOAL ... last lines: <screen tail>` (exit 3);
+   - timeout otherwise -> `STARTUP_UNCONFIRMED (<status>) ... last lines: ...` (exit 3).
+   Every outcome is also printed as `LAUNCHED <key> pane=<p> tab=<t>` first.
+
+`adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]` registers an existing agent
+pane as a lane (status working, tab from the agent list when known) without starting anything.
+
+## numaru sessions (`src/sessions.ts`)
+
+- Session store layout: `<sessionsDir>/--<cwd with "/" replaced by "-" and the leading "/" removed>--/`
+  holding `<ISO date with ":" and "." replaced by "-">_<uuid>.jsonl` files.
+- A session belongs to lane `key` when its first `{"type":"message"}` line with `message.role === "user"`
+  contains `You are the <key> lane` and the file name's timestamp is at or after the launch time minus 5 s.
+- The goal state is the LAST line of that file with
+  `{"type":"custom","customType":"layer:numaru:numaru:goal","data":{goal,paused}}`:
+  active iff `data.goal?.state === "active"` and `data.paused !== true`. No entry = no goal.
+- `laneGoalActive(sessionsDir, cwd, key, sinceMs)` and `laneSessionId(...) -> uuid | undefined` (for `sync`).
+- Lines that fail to parse (a file mid-write) are skipped.
+
+## Flow (`src/flow.ts`)
+
+- `claim-done [<key>] --evidence TEXT`: sets `claim` and status `done-claimed`, prints
+  `CLAIMED <key> <at>`. Without `<key>`, the lane whose `pane` equals the caller's `HERDR_PANE_ID` is used.
+  A second claim replaces the first only if the lane is not closed.
+- `object-done <key> --reason TEXT`: within `closeAfterMin` of the claim, records the objection, sets
+  status back to `working`, clears the claim, and prompts the lane pane with the reason. After the window
+  it is refused (exit 2).
+- `close <key> [--note TEXT]`: re-verifies every done signal live. All ok -> run `hooks.threadDone`
+  (if set, with `{thread}`, `{key}`, `{text}` = evidence), `tabClose`, status `closed`, print
+  `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
+  `SIGNAL FAIL ...`, set status `not-done`, exit 2. A lane with no live pane still verifies and closes.
+- `watch`: loop every 30 s (fake clock in tests): for each `done-claimed` lane older than
+  `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
+  prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal>`. Also prints
+  `LANE_DONE_CLAIMED <key>` once when a new claim appears.
+
+## Pause (`src/pause.ts`)
+
+`pause <key> [--note]` / `resume <key>`: deliver `/goal pause` (resp. `/goal resume`) via
+`prompt` of the herdr adapter. Confirmation: within 8 reads (700 ms apart) the pane screen gains a whole
+line matching `Goal paused.` / `Goal resumed.` (numaru) or `No active goal.` (nothing to pause -> also
+confirmed; such a lane cannot wake itself). Confirmed pause: status `paused` (remember `pausedFrom`),
+then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `pausedFrom` (default
+`working`) and reset `lastActivityAt`. Unconfirmed: keep the previous status, print
+`PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exit 3. Paused lanes are skipped by freshness.
+
+## Monitors (`src/monitors.ts`, `src/heavy.ts`)
+
+- `freshness [--loop MIN]` (one tick without `--loop`): for each lane with status `working` or
+  `not-done`, skip panes in `ignorePanes`/foreign `workspaces`; a pane whose agent is `working` counts
+  as activity. Otherwise, with quiet = now - max(lastActivityAt, last report time):
+  - quiet > nudgeAfterMin and > nudgeAfterMin since lastNudgeAt: prompt the lane
+    ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key>`, record.
+  - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
+  - quiet > postAfterMin and a report exists newer than lastPostedReportAt: run `hooks.threadReply`
+    with the report text, print `POSTED <key>`; without any report print `NO-REPORT <key>` once per
+    threshold crossing.
+  - a lane whose pane is gone prints `LOST <key>` (once; recorded in history).
+- `dead-panes [--loop MIN]`: agent panes (from `agents()`) whose status is `unknown` or missing and
+  whose screen tail matches any `deadPanePatterns` on two consecutive ticks -> `DEAD_PANE <pane>`.
+- `guard [--loop MIN]`: samples load1 (`os.loadavg`), memory free % (darwin: `memory_pressure
+  -Q`-style via `vm_stat` fallback to os.freemem/totalmem; linux: `/proc/meminfo` MemAvailable),
+  disk free GB (`df -k <stateDir>`), agent pane count. Prints `HOST_GUARD ALERT <reasons>` when any
+  threshold breaks, `HOST_GUARD CLEAR` on recovery, and `COMPUTE_READY`/`COMPUTE_BUSY` transitions
+  against `loadOk`.
+- `can-launch`: exit 0 `CAN_LAUNCH`, or exit 4 `HOLD <reasons>` (memory, disk, panesMax; never CPU).
+- `heavy <label> -- <cmd...>` / `heavy --status`: slot files `<stateDir>/heavy/<label>.<pid>.json`;
+  stale slots (pid dead) are reaped. Admit while active < heavySlots and load1 < heavyMaxLoad, else
+  wait 15 s and retry (print `HEAVY WAIT <reason>` once a minute). Run the command inheriting stdio;
+  release the slot on exit; propagate the exit code.
+
+## Messengers (`src/messenger/`)
+
+`http.ts`: `post(url, body, headers)` / `get(url, headers)` over injected fetch; non-2xx or
+`{ok:false}` (Slack) raise `MessengerError` with the API error string; 429 waits `retry-after`
+(max 3 tries).
+
+- `slack.ts` (`https://slack.com/api`): `send(channel, text, {thread?, edit?})` via
+  `chat.postMessage`/`chat.update` -> message `ts`; token from `REZONG_SLACK_TOKEN`, optional
+  `REZONG_SLACK_COOKIE` (user token's `d` cookie) sent as a Cookie header.
+- `telegram.ts` (`https://api.telegram.org/bot<token>`): `send(chatId, text, {topic?, edit?})` via
+  `sendMessage`/`editMessageText`; token `REZONG_TELEGRAM_TOKEN`. Inbound: `inbound telegram [--loop]`
+  long-polls `getUpdates` (timeout 50 s) with the offset persisted at `<stateDir>/telegram-offset`
+  after processing (at-least-once); only messages whose `from.id` equals `REZONG_TELEGRAM_OWNER_ID`
+  (and, when set, whose chat is `REZONG_TELEGRAM_GROUP_ID` / topic `REZONG_TELEGRAM_TOPIC_ID`) print
+  `INBOUND telegram mid=<id> thread=<chat[:topic]> | <text>`; others print `INBOUND_SKIP <reason>`.
+  Edited messages print with `edited=1`.
+- `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {edit?})`; token
+  `REZONG_DISCORD_TOKEN`, header `Authorization: Bot <token>`.
+- CLI: `send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID]`;
+  `transcribe <file>` runs `hooks.transcribe` with `{file}` and prints its stdout.
+
+## Ops (`src/cli.ts` helpers)
+
+- `sync`: table `key | pane | agent_status | session | status`; session id from `sessions.ts`.
+  Registered lanes whose pane is missing print `VANISHED <key>`; agent panes (in the watched
+  workspaces, not ignored, not the lead) without a lane print `UNREGISTERED <pane>`.
+- `boot`: read-only after a restart: config and state paths, lane table with last report per lane,
+  pending claims with their age, and the `sync` drift lines. Exit 1 when state or config is unreadable.
+- `catalog [cmd]`: list commands or print one usage block.
+
+## CLI contract
+
+Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
+1 usage or unexpected error. All output lines are stable machine-readable prefixes
+(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+`NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
+`INBOUND`, `[REPORT]`, `PAUSED`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
+
+## Tests
+
+`test/fakes.ts` provides `fakeRunner(world)` (answers herdr/gh/npm/sh argv from an in-memory world and
+records every call), `fakeClock`, `fakeFetch(routes)`, `withState()` (temp state dir). No test touches
+the network, the real herdr, or a real home directory. CLI-level tests spawn `src/cli.ts` with
+`REZONG_CONFIG`/`REZONG_STATE_DIR` pinned to the temp dir.

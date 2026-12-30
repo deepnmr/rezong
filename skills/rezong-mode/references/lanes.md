@@ -1,0 +1,118 @@
+# The lane protocol
+
+A lane is one job: a numaru session in its own herdr tab, tracked in the registry at
+`<stateDir>/lanes/<key>.json`. Keys match `/^[a-z0-9][a-z0-9-]{0,63}$/` and must not be
+`lead`. Lane statuses: `working | paused | done-claimed | not-done | closed`.
+
+## The brief file
+
+Write the brief before launching. It must contain:
+
+- **Goal**: what the lane shall achieve, in one or two sentences.
+- **Inputs**: repos, paths, URLs, credentials locations - everything the lane needs.
+- **Deliverable**: the concrete artifact (a merged PR, a published package, a file, a passing command).
+- **Stop condition**: when the lane is done and must claim - matching the done signals.
+
+## Launch
+
+```
+rezong launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M] [--cwd DIR] [--dry-run]
+```
+
+- Refused up front (exit 1, `ERROR` lines on stderr): an already-registered key, a missing
+  brief file, done-syntax errors, or a pane-less host (unless herdr answers).
+- `--thread` is the messenger thread ref, opaque to rezong; set it so reports and the done
+  hook land in the right thread.
+- `--model` defaults to `defaultModel`, `--cwd` to `defaultCwd`.
+- `--dry-run` prints the assembled brief and the agent argv, then stops - use it to review.
+
+### The assembled brief footer
+
+The owner's brief is copied verbatim to `<stateDir>/lanes/<key>.brief.md`, then a footer
+block tells the lane: its key and thread, the done signals, how to report
+(`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
+(`rezong claim-done <key> --evidence ...`), and that the lead pane is `leadPane`. The
+footer names the absolute CLI (`bun <abs cli.ts>`), and the lane's env already carries
+`REZONG_CONFIG`/`REZONG_STATE_DIR`. The prompt sent to the agent is:
+`<launchKeywords>. You are the <key> lane. Your job is written in
+<absolute assembled brief path>: read all of it, then carry it out.`
+
+### Startup outcomes
+
+`LAUNCHED <key> pane=<p> tab=<t>` prints first; then launch polls every 10 s (first poll
+after 15 s) until `startupWaitSeconds`:
+
+| line | exit | meaning | the lead does |
+|---|---|---|---|
+| `STARTUP_OK <key> <pane>` | 0 | agent idle/working/blocked and the numaru goal is active | report "launched" to the thread |
+| `STARTUP_DONE <key>` | 0 | the lane already claimed done during startup | let `watch` verify; relay the claim |
+| `STARTUP_NO_GOAL ... last lines: <tail>` | 3 | agent ready but no active goal before timeout | read the tail; prompt the lane to set its goal or relaunch |
+| `STARTUP_UNCONFIRMED (<status>) ... last lines: <tail>` | 3 | timeout without a ready status | read the tail; investigate the pane, relaunch if dead |
+| `STARTUP_ERROR <key>: pane gone` | 3 | the pane vanished with no claim | relaunch; tell the owner if it repeats |
+
+### Adopt
+
+`rezong adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]` registers
+an already-running agent pane as a lane (status `working`) without starting anything.
+
+## Reporting and checkpoints
+
+- `rezong report <key> --kind milestone|blocker|question|halted|done --text TEXT` appends
+  to `<key>.reports.jsonl`, prints `[REPORT] <key> | <kind> | <text>` and bumps the lane's
+  activity. Lanes report milestones as they land, blockers and questions immediately.
+- `rezong checkpoint <key> --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]`
+  records one finished step. It is idempotent: the same `step` with identical `result` and
+  `evidence` is accepted silently; a different payload for an existing `step` is refused
+  (`ERROR` + exit 1, `CheckpointConflict`). Discipline: checkpoint after every step with a
+  remote effect (push, publish, API write) and **check the checkpoints before repeating
+  anything** - a remote effect must never run twice. `rezong checkpoints <key>` lists them.
+
+## Done: claim, object, close, watch
+
+- `rezong claim-done [<key>] --evidence TEXT` -> status `done-claimed`, prints
+  `CLAIMED <key> <at>`. Without `<key>`, the lane owning the caller's `HERDR_PANE_ID` is
+  used. A second claim replaces the first unless the lane is closed. Evidence must point at
+  something checkable, not "done".
+- `rezong object-done <key> --reason TEXT` -> within `closeAfterMin` of the claim: records
+  the objection, status back to `working`, claim cleared, lane prompted with the reason.
+  After the window: refused, exit 2.
+- `rezong close <key> [--note TEXT]` -> re-verifies every signal live. All ok: runs
+  `hooks.threadDone` if set, closes the tab, status `closed`, prints `SIGNAL OK <signal> ->
+  <detail>` lines then `CLOSED <key> <json summary>` (exit 0). Any failure: prints
+  `SIGNAL FAIL ...`, status `not-done`, exit 2. A lane with no live pane still verifies
+  and closes.
+- `rezong watch` loops every 30 s: prints `LANE_DONE_CLAIMED <key>` once per new claim;
+  for each claim older than `closeAfterMin`, verifies - ok -> close and `LANE_CLOSED <key>`,
+  fail -> status `not-done`, lane prompted with the failing signals,
+  `LANE_NOT_DONE <key> <signal>`.
+
+## Pause and resume
+
+`rezong pause <key> [--note]` / `rezong resume <key>` deliver `/goal pause` / `/goal resume`
+via `herdr agent prompt --wait`, then confirm on screen (within 8 reads, 700 ms apart):
+`Goal paused.` / `Goal resumed.`, or `No active goal.` (also confirmed - nothing to pause;
+such a lane cannot wake itself). Confirmed pause sets status `paused` (remembering
+`pausedFrom`) and sends one `escape` to stop a running turn. Confirmed resume restores
+`pausedFrom` (default `working`) and resets activity. Unconfirmed: previous status kept,
+`PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exit 3. Paused lanes are skipped by `freshness`.
+
+## Done-signal grammar
+
+The `--done` text is signals joined by `" and "`. Syntax errors (unknown head, relative
+path, malformed repo ref) are refused at launch.
+
+| form | verified by | example |
+|---|---|---|
+| `merged <owner>/<repo>#<n>` | `gh pr view` -> state MERGED | `merged acme/site#42` |
+| `closed <owner>/<repo>#<n>` | `gh issue view` -> state CLOSED | `closed acme/site#17` |
+| `published <name>@<version>` | `npm view` prints exactly the version | `published left-pad@1.3.0` |
+| `file <absolute path>` | the file exists | `file /tmp/report.pdf` |
+| `cmd <shell words...>` | `sh -c <text>` exits 0 | `cmd bun test` |
+
+Combined example: `--done "merged acme/site#42 and cmd bun test"`. Every check runs live
+on each verification; nothing is cached.
+
+## Exit codes
+
+0 ok · 2 verification failed (close/object-done) · 3 startup or pause/resume unverified ·
+4 can-launch hold · 1 usage or unexpected error.

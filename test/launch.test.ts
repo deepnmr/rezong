@@ -1,0 +1,277 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { configPath, type RezongConfig } from "../src/config.ts";
+import { Herdr } from "../src/herdr.ts";
+import { adoptLane, launchLane, type LaunchDeps } from "../src/launch.ts";
+import { Registry } from "../src/registry.ts";
+import { sessionDirFor } from "../src/sessions.ts";
+import type { Clock } from "../src/types.ts";
+import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
+
+const START_MS = Date.parse("2026-12-30T03:16:00.000Z");
+const CLI = "/abs/src/cli.ts";
+const UUID = "01a2c4f2-8d31-76bf-a981-49b7795614d4";
+
+let cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const done of cleanups) done();
+  cleanups = [];
+});
+
+type Setup = {
+  world: World;
+  config: RezongConfig;
+  registry: Registry;
+  clock: Clock & { advance(ms: number): void };
+  deps: LaunchDeps;
+  briefFile: string;
+  stateDir: string;
+};
+
+const setup = (over: Partial<RezongConfig> = {}, clockOver?: Clock): Setup => {
+  const state = withState();
+  cleanups.push(state.done);
+  const config: RezongConfig = { ...state.config, ...over };
+  const world = newWorld();
+  const herdr = new Herdr(fakeRunner(world));
+  const registry = new Registry(config.stateDir);
+  const clock = fakeClock(START_MS);
+  const briefFile = join(state.dir, "brief.md");
+  writeFileSync(briefFile, "Do the thing.\nCarefully.");
+  const deps: LaunchDeps = { config, herdr, registry, clock: clockOver ?? clock, cliPath: CLI };
+  return { world, config, registry, clock, deps, briefFile, stateDir: config.stateDir };
+};
+
+const writeLaneSession = (config: RezongConfig, key: string, atMs: number, goalActive: boolean): void => {
+  const dir = sessionDirFor(config.sessionsDir, config.defaultCwd);
+  mkdirSync(dir, { recursive: true });
+  const name = `${new Date(atMs).toISOString().replaceAll(":", "-").replaceAll(".", "-")}_${UUID}.jsonl`;
+  const lines = [
+    JSON.stringify({
+      type: "message",
+      message: { role: "user", content: `ulw. You are the ${key} lane. Read the brief.` },
+    }),
+    JSON.stringify({
+      type: "custom",
+      customType: "layer:numaru:numaru:goal",
+      data: { goal: { state: goalActive ? "active" : "completed" }, paused: false },
+    }),
+  ];
+  writeFileSync(join(dir, name), lines.join("\n") + "\n");
+};
+
+const baseInput = (briefFile: string) => ({
+  key: "alpha",
+  title: "Alpha work",
+  brief: briefFile,
+  done: "file /tmp/alpha-out.txt",
+});
+
+test("dry run prints the assembled brief and the argv with the prompt as one element", async () => {
+  const { deps, briefFile } = setup({ leadPane: "w:p0" });
+  const { lines, code } = await launchLane(deps, {
+    ...baseInput(briefFile),
+    thread: "C1:123",
+    dryRun: true,
+  });
+  expect(code).toBe(0);
+  expect(lines).toHaveLength(2);
+  const brief = lines[0] as string;
+  expect(brief.startsWith("Do the thing.\nCarefully.")).toBe(true);
+  expect(brief).toContain("<!-- rezong footer start -->");
+  expect(brief).toContain("<!-- rezong footer end -->");
+  expect(brief).toContain("alpha");
+  expect(brief).toContain("C1:123");
+  expect(brief).toContain("file /tmp/alpha-out.txt");
+  expect(brief).toContain("checks these signals itself, at the moment of closing");
+  expect(brief).toContain(`bun ${CLI} report alpha --kind milestone|blocker|question|halted|done --text`);
+  expect(brief).toContain(`bun ${CLI} checkpoint alpha --step <id> --result <text> --evidence <path-or-url>`);
+  expect(brief).toContain(`bun ${CLI} checkpoints alpha`);
+  expect(brief).toContain(`bun ${CLI} claim-done alpha --evidence`);
+  expect(brief).toContain("lead pane is w:p0");
+
+  const argvLine = lines[1] as string;
+  expect(argvLine.startsWith("ARGV ")).toBe(true);
+  const argv = JSON.parse(argvLine.slice("ARGV ".length)) as string[];
+  expect(argv[0]).toBe("nmr");
+  const prompt = argv[argv.length - 1] as string;
+  expect(prompt).toBe(
+    `ulw set goal and work. You are the alpha lane. Your job is written in ${resolve(
+      join(deps.config.stateDir, "lanes", "alpha.brief.md"),
+    )}: read all of it, then carry it out.`,
+  );
+});
+
+test("invalid key, duplicate key, missing brief and bad done are each refused with code 1", async () => {
+  const { deps, registry, briefFile } = setup();
+
+  const badKey = await launchLane(deps, { ...baseInput(briefFile), key: "Bad_Key" });
+  expect(badKey.code).toBe(1);
+  expect(badKey.lines.join("\n")).toContain("Bad_Key");
+
+  await registry.write({
+    key: "alpha",
+    title: "t",
+    brief: "b",
+    done: "file /x",
+    cwd: "/repo",
+    model: "m",
+    pane: "p",
+    tab: "t",
+    openedAt: new Date(START_MS).toISOString(),
+    status: "working",
+    lastActivityAt: START_MS,
+    history: [],
+  });
+  const duplicate = await launchLane(deps, baseInput(briefFile));
+  expect(duplicate.code).toBe(1);
+  expect(duplicate.lines.join("\n")).toContain("already registered");
+
+  const missingBrief = await launchLane(deps, {
+    ...baseInput(briefFile),
+    key: "beta",
+    brief: "/no/such/brief.md",
+  });
+  expect(missingBrief.code).toBe(1);
+  expect(missingBrief.lines.join("\n")).toContain("/no/such/brief.md");
+
+  const badDone = await launchLane(deps, {
+    ...baseInput(briefFile),
+    key: "gamma",
+    done: "frobnicate stuff and file relative/path",
+  });
+  expect(badDone.code).toBe(1);
+  expect(badDone.lines).toHaveLength(2);
+  expect(badDone.lines[0]).toContain("unknown signal");
+  expect(badDone.lines[1]).toContain("absolute");
+});
+
+test("launch creates the tab, runs the agent and reaches STARTUP_OK when the goal is active", async () => {
+  const { deps, world, config, registry, briefFile } = setup();
+  writeLaneSession(config, "alpha", START_MS, true);
+
+  const { lines, code } = await launchLane(deps, { ...baseInput(briefFile), thread: "C1:9" });
+  expect(code).toBe(0);
+  expect(lines[0]).toBe("LAUNCHED alpha pane=w:p9 tab=w:t9");
+  expect(lines[1]).toBe("STARTUP_OK alpha w:p9");
+
+  expect(world.tabsCreated).toHaveLength(1);
+  const tab = world.tabsCreated[0];
+  expect(tab?.label).toBe("alpha");
+  expect(tab?.cwd).toBe("/repo");
+  expect(tab?.env).toContain(`REZONG_CONFIG=${resolve(configPath())}`);
+  expect(tab?.env).toContain(`REZONG_STATE_DIR=${resolve(config.stateDir)}`);
+
+  expect(world.runs).toHaveLength(1);
+  expect(world.runs[0]?.pane).toBe("w:p9");
+  expect(world.runs[0]?.command.startsWith("nmr ")).toBe(true);
+  expect(world.runs[0]?.command).toContain("You are the alpha lane");
+
+  const lane = await registry.read("alpha");
+  expect(lane?.status).toBe("working");
+  expect(lane?.pane).toBe("w:p9");
+  expect(lane?.tab).toBe("w:t9");
+  expect(lane?.thread).toBe("C1:9");
+  expect(lane?.brief).toBe(resolve(join(config.stateDir, "lanes", "alpha.brief.md")));
+  expect(await Bun.file(lane?.brief ?? "").text()).toContain("<!-- rezong footer end -->");
+});
+
+test("a claim recorded before readiness yields STARTUP_DONE", async () => {
+  const state = setup();
+  const { registry, clock } = state;
+  const claimingClock: Clock = {
+    now: clock.now,
+    sleep: async (ms) => {
+      clock.advance(ms);
+      const lane = await registry.read("alpha");
+      if (lane && !lane.claim) {
+        await registry.write({
+          ...lane,
+          status: "done-claimed",
+          claim: { at: new Date(clock.now()).toISOString(), evidence: "done early" },
+        });
+      }
+    },
+  };
+  const deps: LaunchDeps = { ...state.deps, clock: claimingClock };
+
+  const { lines, code } = await launchLane(deps, baseInput(state.briefFile));
+  expect(code).toBe(0);
+  expect(lines[1]).toBe("STARTUP_DONE alpha");
+});
+
+test("a vanished pane without a claim yields STARTUP_ERROR with code 3", async () => {
+  const state = setup();
+  const { world, clock } = state;
+  const removingClock: Clock = {
+    now: clock.now,
+    sleep: async (ms) => {
+      clock.advance(ms);
+      world.panes = world.panes.filter((pane) => pane.pane_id !== "w:p9");
+    },
+  };
+  const deps: LaunchDeps = { ...state.deps, clock: removingClock };
+
+  const { lines, code } = await launchLane(deps, baseInput(state.briefFile));
+  expect(code).toBe(3);
+  expect(lines[0]).toBe("LAUNCHED alpha pane=w:p9 tab=w:t9");
+  expect(lines[1]).toBe("STARTUP_ERROR alpha: pane gone");
+});
+
+test("ready status without a goal until timeout yields STARTUP_NO_GOAL with the last lines", async () => {
+  const { deps, world, briefFile } = setup({ startupWaitSeconds: 30 });
+  world.screens["w:p9"] = ["$ nmr\nwaiting for input\nno goal set"];
+
+  const { lines, code } = await launchLane(deps, baseInput(briefFile));
+  expect(code).toBe(3);
+  expect(lines[1]).toBe("STARTUP_NO_GOAL alpha last lines: $ nmr\nwaiting for input\nno goal set");
+});
+
+test("a non-ready status at timeout yields STARTUP_UNCONFIRMED with the status", async () => {
+  const { deps, world, briefFile, clock } = setup({ startupWaitSeconds: 30 });
+  const sleeper = clock.sleep.bind(clock);
+  deps.clock = {
+    now: clock.now,
+    sleep: async (ms) => {
+      await sleeper(ms);
+      const pane = world.panes.find((item) => item.pane_id === "w:p9");
+      if (pane) pane.agent_status = "unknown";
+    },
+  };
+  world.screens["w:p9"] = ["crashed"];
+
+  const { lines, code } = await launchLane(deps, baseInput(briefFile));
+  expect(code).toBe(3);
+  expect(lines[1]).toBe("STARTUP_UNCONFIRMED (unknown) alpha last lines: crashed");
+});
+
+test("adopt registers an existing agent pane and refuses an unknown one", async () => {
+  const { deps, world, registry, briefFile } = setup();
+  world.panes.push({
+    pane_id: "w:p4",
+    workspace_id: "w",
+    tab_id: "w:t4",
+    agent: "pi",
+    agent_status: "idle",
+    cwd: "/elsewhere",
+  });
+
+  const adopted = await adoptLane(deps, { ...baseInput(briefFile), pane: "w:p4", thread: "C2:7" });
+  expect(adopted.code).toBe(0);
+  expect(adopted.lines).toEqual(["ADOPTED alpha pane=w:p4"]);
+
+  const lane = await registry.read("alpha");
+  expect(lane?.status).toBe("working");
+  expect(lane?.pane).toBe("w:p4");
+  expect(lane?.tab).toBe("w:t4");
+  expect(lane?.cwd).toBe("/elsewhere");
+  expect(lane?.brief).toBe(briefFile);
+  expect(lane?.thread).toBe("C2:7");
+
+  const unknown = await adoptLane(deps, { ...baseInput(briefFile), key: "beta", pane: "w:p99" });
+  expect(unknown.code).toBe(1);
+  expect(unknown.lines.join("\n")).toContain("w:p99");
+  expect(await registry.read("beta")).toBeNull();
+});

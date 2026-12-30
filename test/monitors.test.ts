@@ -1,0 +1,247 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+
+import { Herdr } from "../src/herdr.ts";
+import { Journal } from "../src/journal.ts";
+import { canLaunch, deadPanesTick, freshnessTick, guardTick, type HostSample, type MonitorDeps } from "../src/monitors.ts";
+import { Registry, type Lane } from "../src/registry.ts";
+import type { RezongConfig } from "../src/config.ts";
+import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
+
+const T0 = Date.parse("2026-01-01T00:00:00.000Z");
+const MIN = 60_000;
+
+let state: ReturnType<typeof withState>;
+beforeEach(() => {
+  state = withState();
+});
+afterEach(() => {
+  state.done();
+});
+
+const okHost: HostSample = { load1: 1, memFreePct: 80, diskFreeGb: 500 };
+
+const makeDeps = (world: World, overrides?: Partial<RezongConfig>, host: HostSample = okHost) => {
+  const config: RezongConfig = { ...state.config, ...overrides };
+  const run = fakeRunner(world);
+  const clock = fakeClock(T0);
+  const sample = { ...host };
+  const deps: MonitorDeps = {
+    config,
+    herdr: new Herdr(run),
+    registry: new Registry(config.stateDir),
+    journal: new Journal(config.stateDir),
+    clock,
+    run,
+    host: () => sample,
+  };
+  return { deps, world, clock, sample };
+};
+
+const makeLane = (overrides?: Partial<Lane>): Lane => ({
+  key: "alpha",
+  title: "Alpha",
+  brief: "/b.md",
+  done: "file /tmp/x",
+  cwd: "/repo",
+  model: "m",
+  pane: "w:p1",
+  tab: "w:t1",
+  openedAt: new Date(T0).toISOString(),
+  status: "working",
+  lastActivityAt: T0,
+  history: [],
+  ...overrides,
+});
+
+const addPane = (world: World, paneId: string, status?: string, workspace = "w") => {
+  world.panes.push({
+    pane_id: paneId,
+    workspace_id: workspace,
+    tab_id: `${paneId}-tab`,
+    agent: "pi",
+    ...(status !== undefined ? { agent_status: status } : {}),
+  });
+};
+
+describe("freshness", () => {
+  test("nudges a quiet lane once, then respects the nudge window", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane());
+
+    clock.advance(16 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["NUDGED alpha"]);
+    const prompt = world.prompts[0];
+    expect(prompt?.pane).toBe("w:p1");
+    expect(prompt?.text).toContain("you are the alpha lane");
+    expect(prompt?.text).toContain("rezong report alpha");
+    expect((await deps.registry.read("alpha"))?.lastNudgeAt).toBe(T0 + 16 * MIN);
+
+    // Still quiet one minute later, but inside the nudge window.
+    clock.advance(1 * MIN);
+    expect(await freshnessTick(deps)).toEqual([]);
+  });
+
+  test("a lane that cannot be prompted does not stop the lanes after it", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "blocked");
+    addPane(world, "w:p2", "idle");
+    world.notReady.push("w:p1");
+    await deps.registry.write(makeLane());
+    await deps.registry.write(makeLane({ key: "beta", pane: "w:p2", tab: "w:t2" }));
+    await clock.sleep(16 * MIN);
+    const lines = await freshnessTick(deps);
+    expect(lines[0]).toStartWith("PROMPT_FAIL w:p1 ");
+    expect(lines[1]).toBe("NUDGED beta");
+    expect((await deps.registry.read("alpha"))?.lastNudgeAt).toBeUndefined();
+  });
+
+  test("posts the latest report through the threadReply hook argv", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), {
+      hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },
+    });
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    await deps.journal.report("alpha", "milestone", "tests pass", T0);
+
+    clock.advance(21 * MIN);
+    // Suppress the nudge to isolate the posting path.
+    const lane = (await deps.registry.read("alpha")) as Lane;
+    await deps.registry.write({ ...lane, lastNudgeAt: T0 + 20 * MIN });
+
+    expect(await freshnessTick(deps)).toEqual(["POSTED alpha"]);
+    expect(world.calls).toContainEqual(["sh", "-c", "reply T1 tests pass"]);
+
+    // The same report is never posted twice.
+    clock.advance(1 * MIN);
+    expect(await freshnessTick(deps)).toEqual([]);
+  });
+
+  test("NO-REPORT when no report exists, at most once per window", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane({ lastNudgeAt: T0 + 20 * MIN }));
+
+    clock.advance(21 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["NO-REPORT alpha"]);
+    clock.advance(1 * MIN);
+    expect(await freshnessTick(deps)).toEqual([]);
+    clock.advance(21 * MIN);
+    expect(await freshnessTick(deps)).toContain("NO-REPORT alpha");
+  });
+
+  test("a working agent resets the quiet clock and prints nothing", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "working");
+    await deps.registry.write(makeLane());
+
+    clock.advance(30 * MIN);
+    expect(await freshnessTick(deps)).toEqual([]);
+    expect((await deps.registry.read("alpha"))?.lastActivityAt).toBe(T0 + 30 * MIN);
+  });
+
+  test("skips paused lanes, ignored panes and foreign workspaces", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), {
+      ignorePanes: ["w:p2"],
+      workspaces: ["w"],
+    });
+    addPane(world, "w:p1", "idle");
+    addPane(world, "w:p2", "idle");
+    addPane(world, "w:p3", "idle", "other");
+    await deps.registry.write(makeLane({ key: "paused-one", pane: "w:p1", status: "paused" }));
+    await deps.registry.write(makeLane({ key: "ignored", pane: "w:p2" }));
+    await deps.registry.write(makeLane({ key: "foreign", pane: "w:p3" }));
+
+    clock.advance(60 * MIN);
+    expect(await freshnessTick(deps)).toEqual([]);
+  });
+
+  test("LOST is printed once for a vanished pane", async () => {
+    const { deps, clock } = makeDeps(newWorld());
+    await deps.registry.write(makeLane());
+
+    clock.advance(1 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["LOST alpha"]);
+    expect((await deps.registry.read("alpha"))?.history.some((item) => item.note === "LOST")).toBe(true);
+    expect(await freshnessTick(deps)).toEqual([]);
+  });
+});
+
+describe("dead-panes", () => {
+  test("needs two consecutive sightings; recovery clears the entry", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "unknown");
+    world.screens["w:p1"] = ["agent has stopped"];
+    const seen = new Map<string, number>();
+
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+    expect(await deadPanesTick(deps, seen)).toEqual(["DEAD_PANE w:p1"]);
+
+    world.screens["w:p1"] = ["all healthy here"];
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+    expect(seen.has("w:p1")).toBe(false);
+
+    // Back to dead: counting starts over.
+    world.screens["w:p1"] = ["no suitable jobs"];
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+  });
+
+  test("ignores panes with a healthy status", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    world.screens["w:p1"] = ["agent has stopped"];
+    const seen = new Map<string, number>();
+
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+  });
+});
+
+describe("guard", () => {
+  test("ALERT/CLEAR and COMPUTE transitions fire exactly on change", async () => {
+    const { deps, sample } = makeDeps(newWorld());
+
+    let step = await guardTick(deps, { alert: false, busy: false });
+    expect(step.lines).toEqual([]);
+
+    sample.load1 = 200;
+    step = await guardTick(deps, step.next);
+    expect(step.lines).toEqual(["HOST_GUARD ALERT load1 200>150", "COMPUTE_BUSY"]);
+
+    step = await guardTick(deps, step.next);
+    expect(step.lines).toEqual([]);
+
+    sample.load1 = 1;
+    step = await guardTick(deps, step.next);
+    expect(step.lines).toEqual(["HOST_GUARD CLEAR", "COMPUTE_READY"]);
+  });
+
+  test("memory and disk breaches raise the alert with reasons", async () => {
+    const { deps, sample } = makeDeps(newWorld());
+    sample.memFreePct = 5;
+    sample.diskFreeGb = 10;
+    const step = await guardTick(deps, { alert: false, busy: false });
+    expect(step.lines).toEqual(["HOST_GUARD ALERT mem 5%<20%, disk 10GB<50GB"]);
+  });
+});
+
+describe("can-launch", () => {
+  test("holds on panesMax but never on CPU load", async () => {
+    const { deps, world, sample } = makeDeps(newWorld(), {
+      guard: { ...state.config.guard, panesMax: 1 },
+    });
+    sample.load1 = 999;
+    addPane(world, "w:p1", "idle");
+    expect(await canLaunch(deps)).toEqual({ lines: ["CAN_LAUNCH"], code: 0 });
+
+    addPane(world, "w:p2", "idle");
+    expect(await canLaunch(deps)).toEqual({ lines: ["HOLD panes 2>1"], code: 4 });
+  });
+
+  test("holds on low memory and low disk", async () => {
+    const { deps, sample } = makeDeps(newWorld());
+    sample.memFreePct = 5;
+    sample.diskFreeGb = 1;
+    expect(await canLaunch(deps)).toEqual({ lines: ["HOLD mem 5%<20%, disk 1GB<50GB"], code: 4 });
+  });
+});

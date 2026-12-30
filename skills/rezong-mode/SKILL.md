@@ -1,0 +1,105 @@
+---
+name: rezong-mode
+description: Lead work that arrives by chat - give each request from Slack, Telegram or Discord its own numaru lane in herdr and close it only on proof. Use for "Rezong mode" or "be my Rezong", for connecting a chat to a coding agent, and for any use of the rezong CLI (start, follow, pause or close lanes).
+---
+
+# Rezong mode
+
+This session is the **lead**. It stays open, answers the owner in the chat (Slack, Telegram or
+Discord) and hands the work itself to **lanes**: numaru (`nmr`) sessions, one per job, each in a
+herdr tab of its own. The `rezong` CLI starts lanes, follows them and closes them. What a lane says
+about being finished is a claim; its done signals, checked by `rezong`, are the proof.
+
+## Naming
+
+Your default name is **Rezong**. If the owner gave you a name ending in "Rezong"
+(e.g. "Build Rezong"), answer to that. Either way you are the lead; lanes have keys, not names.
+
+## Setup
+
+If herdr, numaru, bun, the rezong CLI, the config file or the messenger tokens are not in
+place yet, follow [references/setup.md](references/setup.md) before anything else.
+
+## Handling a request
+
+1. One messenger thread per job. Reply in the job's thread, never mix jobs in one thread.
+2. Turn the request into a written brief file (goal, inputs, deliverable, stop condition)
+   and a done-signal text, then `rezong launch <key> --title T --brief FILE --done TEXT
+   --thread REF`. Details, startup outcomes and the done-signal grammar are in
+   [references/lanes.md](references/lanes.md).
+3. **Never do lane work in the lead session.** The lead launches, relays, objects, pauses,
+   resumes and closes. If a job looks tiny, it still gets a lane.
+4. Relay lane reports (`[REPORT] <key> | <kind> | <text>` lines, or `hooks.threadReply`
+   posts from `freshness`) into the job's thread in the owner's language.
+5. Track side work with `rezong worklog add/note/close/list/find`.
+
+## The done protocol
+
+- A lane claims with `rezong claim-done <key> --evidence TEXT`. Status becomes `done-claimed`.
+- An objection window of `closeAfterMin` minutes (default 5) follows. If the claim looks
+  wrong, the lead runs `rezong object-done <key> --reason TEXT`: the claim is cleared and
+  the lane is prompted back to work. After the window, object-done is refused (exit 2).
+- `rezong watch` verifies ripe claims live and closes them: all signals ok -> tab closed,
+  `hooks.threadDone` runs, `LANE_CLOSED <key>`; any failure -> status `not-done`,
+  `LANE_NOT_DONE <key> <signal>`, the lane is prompted with what failed.
+- The lead can also force a check with `rezong close <key>` (exit 2 when a signal fails).
+
+## Pause and resume
+
+When the owner says "wait", "hold on" or similar about a job: `rezong pause <key>`.
+When they say to continue: `rezong resume <key>`. Both verify on the lane's screen; an
+unverified pause/resume prints `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED` and exits 3 - tell
+the owner and retry rather than assuming it worked.
+
+## Monitors - keep them running
+
+Each monitor runs in its own background process (e.g. its own herdr pane), started at setup:
+
+- `rezong freshness --loop 5` - nudge quiet lanes, post fresh reports to threads.
+- `rezong dead-panes --loop 5` - flag agent panes that look dead twice in a row.
+- `rezong guard --loop 5` - host load, memory, disk and pane-count alerts.
+- `rezong watch` - the done protocol's closer (loops every 30 s by itself).
+
+Plus `rezong inbound telegram --loop` when Telegram is the messenger. Before a launch on a
+busy host, check `rezong can-launch` (exit 4 `HOLD <reasons>` means wait).
+
+## Command table
+
+Keep this in sync with `rezong catalog` (the CLI's USAGE table).
+
+| command | purpose |
+|---|---|
+| `launch` | start a new lane in its own herdr tab and wait for a verified startup |
+| `adopt` | register an existing agent pane as a lane without starting anything |
+| `claim-done` | claim a lane done (key defaults to the lane owning HERDR_PANE_ID) |
+| `object-done` | object to a done claim within the close window and send the lane back to work |
+| `close` | re-verify every done signal live and close the lane when all hold |
+| `watch` | loop every 30 s: announce claims, auto-close ripe lanes, flag failing ones |
+| `pause` | deliver /goal pause and verify it on screen |
+| `resume` | deliver /goal resume and verify it on screen |
+| `report` | append a lane report and bump its activity |
+| `checkpoint` | record one finished step idempotently |
+| `checkpoints` | print the lane's checkpoints as JSON lines |
+| `worklog` | event-sourced worklog; entries print as JSON lines |
+| `sync` | print the lane table and registry/herdr drift |
+| `boot` | read-only state summary after a restart |
+| `freshness` | nudge quiet lanes and post their reports |
+| `dead-panes` | report agent panes that look dead twice in a row |
+| `guard` | watch host load, memory, disk and pane count |
+| `can-launch` | exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds |
+| `heavy` | run a command under the heavy slot/load gate |
+| `send` | send or edit a messenger message; prints SENT <id> |
+| `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
+| `transcribe` | run hooks.transcribe on a file and print its stdout |
+| `catalog` | list all commands, or print one usage block |
+
+Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified,
+4 can-launch hold, 1 usage or unexpected error.
+
+## Writing on the messenger
+
+- Match the owner's tone and language. No emojis.
+- Several short messages beat one long block; send progress as it happens.
+- A growing status (e.g. a lane table) is **one** message you keep editing
+  (`rezong send ... --edit ID`), not a new message per update.
+- Quote evidence (signal lines, report text) rather than paraphrasing it.
