@@ -63,6 +63,7 @@ A nonzero exit or unparsable output throws `HerdrError` with the argv and stderr
 - `tabCreate({workspaceId?, cwd, label, env})` -> `herdr tab create --no-focus --cwd <cwd> --label <label> [--workspace <id>] [--env K=V ...]` -> `{tabId: result.tab_id, paneId: result.root_pane.pane_id}`.
 - `run(paneId, argv)` -> `herdr pane run <id> <argv...>`: starts the agent in the tab's pane.
 - `prompt(paneId, text, timeoutMs)` -> `herdr agent prompt <id> <text> --wait --until idle --until working --until blocked --until done --timeout <ms>`; returns the observed state string, or `"unconfirmed"` on timeout (exit nonzero whose stderr mentions timeout), rethrows otherwise. This is the ONE delivery path for text to an agent. herdr refuses `agent prompt` with the error code `agent_not_ready`, before any input is sent, for agents it does not recognise as ready, which includes every numaru lane. Only on that code, and only while `agent list` shows a numaru agent as `idle`, `working` or `done` and `pane process-info` shows a foreground process group other than the shell's that holds `nmr`, the text (control characters and newlines turned into spaces) is typed with `herdr pane send-text`, followed after 400 ms and a repeat of both checks by `send-keys Enter`, and the status seen before typing is returned. In any other state (a shell would run the text, a `blocked` agent would take it as an answer) nothing is typed and the error is rethrown; if that state appears after typing, only `Enter` is withheld and a "not submitted" error is thrown.
+- `agentPid(paneId)` -> the pid of `nmr` among the foreground processes of `herdr pane process-info --pane <id>`.
 - `waitAgent(paneId, states, timeoutMs)` -> `herdr agent wait <id> --until s... --timeout ms` -> state or `"unconfirmed"`.
 - `sendKeys(paneId, keys)` -> `herdr pane send-keys <id> <keys>` (used for `escape` to stop a running turn after a verified pause, and for `Enter` in the fallback of `prompt`).
 - `tabClose(tabId)` -> `herdr tab close <id>`; `paneClose(paneId)` -> `herdr pane close <id>`.
@@ -200,6 +201,20 @@ pane as a lane (status working, tab from the agent list when known) without star
   active iff `data.goal?.state === "active"` and `data.paused !== true`. No entry = no goal.
 - `laneGoalActive(sessionsDir, cwd, key, sinceMs)` and `laneSessionId(...) -> uuid | undefined` (for `sync`).
 - Lines that fail to parse (a file mid-write) are skipped.
+
+Which session a pane is in (`src/live-session.ts`), for adopted lanes, for a session switched inside the
+pane, and for panes without a lane. One `ps` (pid, parent, age, command with environment) and
+`agentPid(paneId)` of the herdr adapter are read:
+
+1. live: `PI_SESSION_ID` in the environment of the youngest process below the pane's `nmr`. Processes below a
+   nested `nmr` are left out, and so is an id the pane's `nmr` itself inherited.
+2. the id recorded for the lane.
+3. for lanes: the file with the lane marker, as above.
+4. a `--session`/`--session-id` argument of the `nmr` process, else the session file of the pane's cwd that
+   began within 3 minutes of the process (5 s slack before it). Sessions of other lanes do not count, and with
+   more than one candidate there is no answer.
+
+A failing `ps` or `process-info` only means no answer from steps 1 and 4.
 
 ## Flow (`src/flow.ts`)
 

@@ -186,6 +186,17 @@ export class Herdr {
     return agent.agentStatus;
   }
 
+  /** The pid of the nmr process in the pane's foreground, undefined when none runs there. */
+  async agentPid(paneId: string): Promise<number | undefined> {
+    const info = (await this.call(["pane", "process-info", "--pane", paneId]))["process_info"] as
+      | { foreground_processes?: { argv0?: unknown; name?: unknown; pid?: unknown }[] }
+      | undefined;
+    const nmr = (info?.foreground_processes ?? []).find((item) =>
+      [item.argv0, item.name].some((name) => asString(name)?.trim().split("/").pop() === "nmr"),
+    );
+    return typeof nmr?.pid === "number" ? nmr.pid : undefined;
+  }
+
   waitAgent(paneId: string, states: readonly string[], timeoutMs: number): Promise<string> {
     const argv = ["agent", "wait", paneId];
     for (const state of states) argv.push("--until", state);

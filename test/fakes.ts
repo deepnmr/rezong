@@ -60,6 +60,8 @@ export type World = {
   published: Record<string, string>;
   /** Exit codes (or whole results) of every other program, by its argv joined with spaces; absent = 1. */
   commands: Record<string, number | ExecResult>;
+  /** Rows `ps` prints; absent = ps fails. */
+  processes?: { pid: number; ppid: number; elapsed: string; command: string }[];
   calls: string[][];
   /** The runner options of each call, in step with `calls`. */
   options: { timeoutMs?: number; cwd?: string }[];
@@ -225,6 +227,11 @@ export const fakeRunner = (world: World): Runner => {
       return { code: 0, out: JSON.stringify({ state, mergeCommit, headRefOid: world.headCommit }), err: "" };
     }
     if (program === "git") return fakeGit(world, flag(argv, "-C") ?? "", argv.slice(argv.indexOf("-C") + 2));
+    if (program === "ps") {
+      if (!world.processes) return { code: 1, out: "", err: "fake ps: no processes" };
+      const rows = world.processes.map((row) => `  ${row.pid}   ${row.ppid} ${row.elapsed.padStart(11)} ${row.command}`);
+      return { code: 0, out: `${rows.join("\n")}\n`, err: "" };
+    }
     if (program === "npm") {
       const version = world.published[argv[2] ?? ""];
       return version ? { code: 0, out: `${version}\n`, err: "" } : { code: 1, out: "", err: "E404" };

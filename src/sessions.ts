@@ -72,6 +72,20 @@ export const goalActive = (jsonl: string): boolean => {
   return active;
 };
 
+/** Ids of the sessions of `cwd` that began between the two times. */
+export const sessionsBegun = (sessionsDir: string, cwd: string, fromMs: number, toMs: number): string[] => {
+  let names: string[];
+  try {
+    names = readdirSync(sessionDirFor(sessionsDir, cwd));
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    const info = sessionFileInfo(name);
+    return info !== undefined && info.atMs >= fromMs && info.atMs <= toMs ? [info.id] : [];
+  });
+};
+
 /** Newest session of lane `key` in `cwd` started at or after `sinceMs` minus 5 s slack. */
 export const laneSessionFile = (
   sessionsDir: string,

@@ -14,6 +14,7 @@ export type Lane = {
   model: string;
   pane: string; // herdr pane id
   tab: string; // herdr tab id
+  session?: string; // numaru session id
   openedAt: string; // ISO
   status: LaneStatus;
   pausedFrom?: "working" | "not-done";
