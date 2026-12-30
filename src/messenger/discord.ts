@@ -11,10 +11,14 @@ export class Discord {
     private readonly token: string,
   ) {}
 
-  /** Sends (or, with `options.edit`, edits) a message and returns its id. */
-  async send(channelId: string, text: string, options?: { edit?: string }): Promise<string> {
+  /**
+   * Sends (or, with `options.edit`, edits) a message and returns its id. A Discord thread is a
+   * channel of its own, so `options.thread` takes the place of the channel in the address.
+   */
+  async send(channelId: string, text: string, options?: { thread?: string; edit?: string }): Promise<string> {
     const edit = options?.edit;
-    const url = edit === undefined ? `${API}/channels/${channelId}/messages` : `${API}/channels/${channelId}/messages/${edit}`;
+    const messages = `${API}/channels/${options?.thread ?? channelId}/messages`;
+    const url = edit === undefined ? messages : `${messages}/${edit}`;
     // Edits need PATCH, which the shared request() wrapper (GET|POST only) cannot send,
     // so Discord calls http directly with the same MessengerError semantics.
     // No 429 retry in v1; revisit if Discord rate limits become a problem.
@@ -22,7 +26,8 @@ export class Discord {
     const response = await this.http(url, {
       method,
       headers: { Authorization: `Bot ${this.token}`, "content-type": "application/json" },
-      body: JSON.stringify({ content: text }),
+      // An empty parse list: the text never pings anyone, whatever @names it holds.
+      body: JSON.stringify({ content: text, allowed_mentions: { parse: [] } }),
     });
     if (response.status < 200 || response.status >= 300)
       throw new MessengerError(`${method} ${url} -> ${response.status}: ${response.text.slice(0, 200)}`);

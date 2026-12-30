@@ -323,13 +323,16 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
   (and, when set, whose chat is `REZONG_TELEGRAM_GROUP_ID` / topic `REZONG_TELEGRAM_TOPIC_ID`) print
   `INBOUND telegram mid=<id> thread=<chat[:topic]> | <text>`; others print `INBOUND_SKIP <reason>`.
   Edited messages print with `edited=1`.
-- `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {edit?})`; token
-  `REZONG_DISCORD_TOKEN`, header `Authorization: Bot <token>`.
+- `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?})`; a
+  thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
+  carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header
+  `Authorization: Bot <token>`.
 - CLI: `send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID]`; an empty
   `--thread` counts as none. For Telegram REF is what `inbound` prints, `<chat>:<topic>` or `<chat>`
   (its chat wins over `--to`), or a bare `<topic>`; anything else is refused before sending. A positive
   number equal to `--to` is the chat, any other positive number a topic. Values that start with a dash,
-  as Telegram group ids do, work both as `--name value` and `--name=value`, for every command;
+  as Telegram group ids do, work both as `--name value` and `--name=value`, for every command
+  (`src/args.ts`); only another option of the same command is not taken as the value;
   `transcribe <file>` runs `hooks.transcribe` with `{file}` and prints its stdout.
 
 ## Ops (`src/cli.ts` helpers)

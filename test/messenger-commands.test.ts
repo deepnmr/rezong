@@ -38,6 +38,31 @@ describe("send", () => {
     expect(telegram.http.requests[0]?.url).toEndWith("/editMessageText");
   });
 
+  test("discord posts into the thread given with --thread, and edits there", async () => {
+    const { deps, http, lines } = setup(() => ({ body: { id: "55" } }));
+    await sendCommand(deps, ["discord", "--to", "C", "--thread", "T", "--text", "hi"]);
+    await sendCommand(deps, ["discord", "--to", "C", "--thread", "T", "--text", "hi", "--edit", "55"]);
+    await sendCommand(deps, ["discord", "--to", "C", "--text", "hi"]);
+    expect(http.requests.map((request) => new URL(request.url).pathname)).toEqual([
+      "/api/v10/channels/T/messages",
+      "/api/v10/channels/T/messages/55",
+      "/api/v10/channels/C/messages",
+    ]);
+    expect(lines).toEqual(["SENT 55", "SENT 55", "SENT 55"]);
+  });
+
+  test("values may start with a dash: group ids and list items", async () => {
+    const { deps, http } = setup(() => ({ body: { ok: true, result: { message_id: 1 } } }));
+    await sendCommand(deps, ["telegram", "--to", "-100123", "--text", "- first\n- second"]);
+    expect(bodyOf(http)).toEqual({ chat_id: "-100123", text: "- first\n- second" });
+  });
+
+  test("a flag without its value does not swallow the next flag", async () => {
+    const { deps, http } = setup(() => ({ body: {} }));
+    await expect(sendCommand(deps, ["slack", "--to", "--text", "hi"])).rejects.toThrow("--to");
+    expect(http.requests).toEqual([]);
+  });
+
   test("a missing flag, an unknown platform and a missing token are refused before any request", async () => {
     const { deps, http } = setup(() => ({ body: {} }));
     await expect(sendCommand(deps, ["slack", "--to", "C1"])).rejects.toThrow("--text is required");

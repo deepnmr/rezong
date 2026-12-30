@@ -5,8 +5,8 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 
+import { parseCommand } from "./args.ts";
 import { configPath, envVar, loadConfig } from "./config.ts";
 import { claimDone, closeLane, objectDone, watchLoop, type FlowDeps } from "./flow.ts";
 import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
@@ -115,24 +115,6 @@ const numeric = (cmd: string, name: string, raw: string): number => {
   return value;
 };
 
-/**
- * Joins `--name -value` into `--name=-value`, up to a bare `--`: parseArgs refuses a separate value that
- * starts with a dash, and Telegram group ids and bulleted texts do. No command has one-letter options.
- */
-const joinDashValues = (args: readonly string[]): string[] => {
-  const joined: string[] = [];
-  for (let at = 0; at < args.length; at += 1) {
-    const arg = args[at] as string;
-    if (arg === "--") return [...joined, ...args.slice(at)];
-    const next = args[at + 1];
-    if (/^--[a-z-]+$/.test(arg) && next !== undefined && /^-(?!-)/.test(next)) {
-      joined.push(`${arg}=${next}`);
-      at += 1;
-    } else joined.push(arg);
-  }
-  return joined;
-};
-
 const print = (lines: readonly string[]): void => {
   for (const line of lines) console.log(line);
 };
@@ -148,7 +130,7 @@ const REPORT_KINDS: readonly string[] = ["milestone", "blocker", "question", "ha
 
 const main = async (argv: string[]): Promise<number> => {
   const cmd = argv[0];
-  const rest = joinDashValues(argv.slice(1));
+  const rest = argv.slice(1);
 
   if (cmd === undefined || cmd === "help" || cmd === "--help" || cmd === "-h") {
     printUsage((line) => console.error(line));
@@ -208,7 +190,7 @@ const main = async (argv: string[]): Promise<number> => {
 
   switch (cmd) {
     case "launch": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: {
           title: { type: "string" },
@@ -235,7 +217,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "adopt": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: {
           pane: { type: "string" },
@@ -258,7 +240,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "claim-done": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: { evidence: { type: "string" } },
         allowPositionals: true,
@@ -269,7 +251,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "object-done": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: { reason: { type: "string", multiple: true } },
         allowPositionals: true,
@@ -280,7 +262,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "close": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: { note: { type: "string" } },
         allowPositionals: true,
@@ -293,7 +275,7 @@ const main = async (argv: string[]): Promise<number> => {
       return watchLoop(flowDeps);
 
     case "pause": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: { note: { type: "string" } },
         allowPositionals: true,
@@ -303,13 +285,13 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "resume": {
-      const { positionals } = parseArgs({ args: rest, options: {}, allowPositionals: true });
+      const { positionals } = parseCommand({ args: rest, options: {}, allowPositionals: true });
       const result = await resumeLane(flowDeps, needPos(cmd, positionals, 0, "key"));
       return emit(result);
     }
 
     case "report": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: { kind: { type: "string" }, text: { type: "string" } },
         allowPositionals: true,
@@ -323,7 +305,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "checkpoint": {
-      const { values, positionals } = parseArgs({
+      const { values, positionals } = parseCommand({
         args: rest,
         options: {
           step: { type: "string" },
@@ -358,7 +340,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "checkpoints": {
-      const { positionals } = parseArgs({ args: rest, options: {}, allowPositionals: true });
+      const { positionals } = parseCommand({ args: rest, options: {}, allowPositionals: true });
       const key = needPos(cmd, positionals, 0, "key");
       for (const item of await journal.checkpoints(key)) console.log(JSON.stringify(item));
       return 0;
@@ -368,7 +350,7 @@ const main = async (argv: string[]): Promise<number> => {
       const sub = rest[0];
       const subRest = rest.slice(1);
       if (sub === "add") {
-        const { values, positionals } = parseArgs({
+        const { values, positionals } = parseCommand({
           args: subRest,
           options: { source: { type: "string" } },
           allowPositionals: true,
@@ -381,7 +363,7 @@ const main = async (argv: string[]): Promise<number> => {
       if (sub === "note" || sub === "close") {
         const options =
           sub === "note" ? ({ text: { type: "string" } } as const) : ({ result: { type: "string" } } as const);
-        const { values, positionals } = parseArgs({ args: subRest, options, allowPositionals: true });
+        const { values, positionals } = parseCommand({ args: subRest, options, allowPositionals: true });
         const id = needPos(cmd, positionals, 0, "id");
         if (sub === "note") {
           await worklog.note(id, need(cmd, (values as { text?: string }).text, "text"), clock.now());
@@ -393,7 +375,7 @@ const main = async (argv: string[]): Promise<number> => {
         return 0;
       }
       if (sub === "list") {
-        const { values } = parseArgs({
+        const { values } = parseCommand({
           args: subRest,
           options: { open: { type: "boolean" } },
           allowPositionals: true,
@@ -420,20 +402,20 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "freshness": {
-      const { values } = parseArgs({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
+      const { values } = parseCommand({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
       await loopMinutes(values.loop, () => freshnessTick(monitorDeps));
       return 0;
     }
 
     case "dead-panes": {
-      const { values } = parseArgs({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
+      const { values } = parseCommand({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
       const sightings = new Map<string, PaneSighting>();
       await loopMinutes(values.loop, () => deadPanesTick(monitorDeps, sightings));
       return 0;
     }
 
     case "guard": {
-      const { values } = parseArgs({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
+      const { values } = parseCommand({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
       let last = { alert: false, busy: false };
       await loopMinutes(values.loop, async () => {
         const tick = await guardTick(monitorDeps, last);
@@ -469,7 +451,7 @@ const main = async (argv: string[]): Promise<number> => {
     case "inbound": {
       const platform = needPos(cmd, rest, 0, "platform");
       if (platform !== "telegram") throw new UsageError(`inbound: only telegram is supported`);
-      const { values } = parseArgs({
+      const { values } = parseCommand({
         args: rest.slice(1),
         options: { loop: { type: "boolean" } },
         allowPositionals: true,

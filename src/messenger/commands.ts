@@ -1,8 +1,7 @@
 // The messenger commands of the CLI (`send`, `transcribe`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
-import { parseArgs } from "node:util";
-
+import { parseCommand } from "../args.ts";
 import { fill } from "../config.ts";
 import type { Clock, Http, Runner } from "../types.ts";
 import { UsageError } from "../usage.ts";
@@ -48,7 +47,7 @@ const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
 /** `send <platform> --to TARGET --text T [--thread REF] [--edit ID]` */
 export const sendCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
   const platform = required(deps, args[0], "send: <platform>");
-  const { values } = parseArgs({
+  const { values } = parseCommand({
     args: args.slice(1),
     options: {
       to: { type: "string" },
@@ -76,7 +75,10 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
       ...(edit !== undefined ? { edit: numeric("send: --edit", edit) } : {}),
     });
   } else if (platform === "discord") {
-    id = await discordOf(deps, "send").send(to, text, edit !== undefined ? { edit } : {});
+    id = await discordOf(deps, "send").send(to, text, {
+      ...(thread !== undefined ? { thread } : {}),
+      ...(edit !== undefined ? { edit } : {}),
+    });
   } else {
     throw new UsageError(`send: unknown platform "${platform}"\n${deps.usage}`);
   }

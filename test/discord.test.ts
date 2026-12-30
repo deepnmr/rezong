@@ -13,7 +13,7 @@ describe("Discord.send", () => {
     const call = http.requests[0];
     expect(call?.url).toBe("https://discord.com/api/v10/channels/C9/messages");
     expect(call?.method).toBe("POST");
-    expect(JSON.parse(call?.body ?? "")).toEqual({ content: "hello" });
+    expect(JSON.parse(call?.body ?? "")).toEqual({ content: "hello", allowed_mentions: { parse: [] } });
   });
 
   test("edits via PATCH on /messages/<id>", async () => {
@@ -23,7 +23,13 @@ describe("Discord.send", () => {
     const call = http.requests[0];
     expect(call?.url).toBe("https://discord.com/api/v10/channels/C9/messages/555");
     expect(call?.method).toBe("PATCH");
-    expect(JSON.parse(call?.body ?? "")).toEqual({ content: "better" });
+    expect(JSON.parse(call?.body ?? "")).toEqual({ content: "better", allowed_mentions: { parse: [] } });
+  });
+
+  test("a thread is posted to as its own channel", async () => {
+    const http = fakeFetch(() => ({ body: { id: "1" } }));
+    await new Discord(http, fakeClock(0), "TOK").send("C9", "hi", { thread: "T3" });
+    expect(http.requests[0]?.url).toBe("https://discord.com/api/v10/channels/T3/messages");
   });
 
   test("sends bot auth and json content-type", async () => {
