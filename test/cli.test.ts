@@ -54,6 +54,13 @@ test("catalog launch prints its usage block", async () => {
   expect(out).toContain("--brief");
 });
 
+test("the SKILL.md command table lists exactly the catalog", async () => {
+  const { out } = await run("catalog");
+  const skill = await Bun.file(join(ROOT, "skills", "rezong-mode", "SKILL.md")).text();
+  const table = [...skill.matchAll(/^\| `([a-z-]+)` \|/gm)].map((row) => row[1]);
+  expect(table).toEqual(out.trim().split("\n"));
+});
+
 test("report, checkpoint and checkpoints round-trip on the state dir", async () => {
   const report = await run("report", "k1", "--kind", "milestone", "--text", "halfway there");
   expect(report.code).toBe(0);

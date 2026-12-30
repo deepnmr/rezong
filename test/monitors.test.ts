@@ -334,6 +334,18 @@ describe("freshness", () => {
     expect(await freshnessTick(deps)).toEqual([]);
   });
 
+  test("a reopened lane that vanishes again is LOST again", async () => {
+    const { deps } = makeDeps(newWorld());
+    const at = new Date(T0).toISOString();
+    const history: Lane["history"] = [
+      { at, status: "working", note: "LOST" },
+      { at, status: "working", note: "reopened" },
+    ];
+    await deps.registry.write(makeLane({ history }));
+    expect(await freshnessTick(deps)).toEqual(["LOST alpha"]);
+    expect(await freshnessTick(deps)).toEqual([]);
+  });
+
   test("LOST is printed once for a vanished pane", async () => {
     const { deps, clock } = makeDeps(newWorld());
     await deps.registry.write(makeLane());

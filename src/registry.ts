@@ -42,6 +42,8 @@ export type Lane = {
   history: { at: string; status: LaneStatus; note?: string }[];
 };
 
+export const REOPENED_NOTE = "reopened";
+
 /** Lane keys: lowercase alnum start, then alnum or dash, 1..64 chars, never "lead". */
 export const validKey = (key: string): boolean =>
   /^[a-z0-9][a-z0-9-]{0,63}$/.test(key) && key !== "lead";

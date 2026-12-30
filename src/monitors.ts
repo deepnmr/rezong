@@ -5,7 +5,7 @@ import { fill, type RezongConfig } from "./config.ts";
 import { deliver } from "./delivery.ts";
 import type { Herdr, Pane } from "./herdr.ts";
 import type { Journal } from "./journal.ts";
-import { type Lane, Registry } from "./registry.ts";
+import { type Lane, Registry, REOPENED_NOTE } from "./registry.ts";
 import { redact } from "./relay.ts";
 import type { Clock, Runner } from "./types.ts";
 
@@ -88,7 +88,8 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
       continue;
     }
     if (!pane) {
-      if (!lane.history.some((item) => item.note === LOST_NOTE)) {
+      const lastOf = (note: string): number => lane.history.findLastIndex((item) => item.note === note);
+      if (lastOf(LOST_NOTE) <= lastOf(REOPENED_NOTE)) {
         const lost = await registry.update(key, (fresh) =>
           fresh.status !== lane.status || fresh.pane !== lane.pane
             ? null

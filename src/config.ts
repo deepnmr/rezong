@@ -72,6 +72,7 @@ const SETTINGS = {
   deadPanePatterns: textList("has stopped", "no suitable jobs"),
   // starting a lane
   agentCommand: command("nmr", "--model", "{model}", "{prompt}"),
+  reopenCommand: command("nmr", "--session", "{session}", "{prompt}"),
   defaultModel: text("anthropic/claude-fable-5"),
   launchKeywords: text("ulw set goal and work"),
   startupWaitSeconds: amount(180),

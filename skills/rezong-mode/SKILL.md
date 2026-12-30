@@ -108,6 +108,8 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 |---|---|
 | `launch` | start a new lane in its own herdr tab and wait for a verified startup |
 | `adopt` | register an existing agent pane as a lane without starting anything |
+| `reopen` | open a closed or stopped lane again in a new tab, on its recorded session |
+| `tell` | give an open lane an answer, or a follow-up job with its own done signals |
 | `claim-done` | claim a lane done (key defaults to the lane owning HERDR_PANE_ID) |
 | `object-done` | object to a done claim within the close window and send the lane back to work |
 | `close` | re-verify every done signal live and close the lane when all hold |
@@ -118,7 +120,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `checkpoint` | record one finished step idempotently |
 | `checkpoints` | print the lane's checkpoints as JSON lines |
 | `worklog` | event-sourced worklog; entries print as JSON lines |
-| `sync` | print the lane table and registry/herdr drift |
+| `sync` | print the lane table and registry/herdr drift; `--all` adds closed lanes, `--write` records session ids |
 | `boot` | read-only state summary after a restart |
 | `freshness` | nudge quiet lanes and post their reports |
 | `dead-panes` | report panes that look dead twice in a row, and panes nobody can identify |
@@ -132,8 +134,8 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |
 | `catalog` | list all commands, or print one usage block |
 
-Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified,
-4 can-launch hold, 1 usage or unexpected error.
+Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell
+unverified, 4 can-launch hold, 1 usage or unexpected error.
 
 ## Writing on the messenger
 

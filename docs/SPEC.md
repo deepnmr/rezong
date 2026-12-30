@@ -36,6 +36,7 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | leadPane | `""` | the lead's own pane id; lanes are told to report here |
 | defaultCwd | home | where lanes start when `--cwd` is not given |
 | agentCommand | `["nmr","--model","{model}","{prompt}"]` | argv template; `{model}` and `{prompt}` are replaced as whole arguments |
+| reopenCommand | `["nmr","--session","{session}","{prompt}"]` | argv template of `reopen`; also takes `{model}`. Flags added to `agentCommand` belong here too |
 | defaultModel | `"anthropic/claude-fable-5"` | used when `launch --model` is absent |
 | launchKeywords | `"ulw set goal and work"` | prepended to the lane prompt |
 | startupWaitSeconds | `180` | how long `launch` waits for a ready agent and an active goal |
@@ -199,6 +200,23 @@ pull request); nothing is cached, and a check that throws is a failed check.
 `adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]` registers an existing agent
 pane as a lane (status working, tab from the agent list when known) without starting anything.
 
+`reopen <key> [--text TEXT] [--done TEXT] [--dry-run]` opens a closed or stopped lane again on its recorded
+session (else the one with the lane marker), in a new tab:
+
+1. Refused (exit 1): an unknown lane; status `done-claimed`; a closed lane without `--text` or `--done` (its old
+   signals already hold, so a claim would close it unproven); done-syntax errors; a lane whose pane still runs
+   `nmr` (two agents would write one session file; a pane id that another open lane now owns does not count);
+   no session on record, or no file for it; the lane's folder is gone (`close` removes a clean worktree of its name).
+2. `<stateDir>/lanes/<key>.reopen.md` gets the text (for a stopped lane by default: compare the checkpoints with
+   the real state, then go on), the path of the first brief and the footer of `launch`. `lane.brief` stays.
+3. The lane gets the new pane and tab, the new done text, status `working` with the note `reopened`; `claim`,
+   `claimAnnounced`, `pausedFrom`, `pausedWork` and `lastNudgeAt` go. From now on it owns its tab, adopted or not. `reopenCommand` runs in the tab.
+4. `REOPENED <key> pane=<p> tab=<t> session=<id>`, then the startup check of `launch`. The goal counts only once
+   the session file has grown, because the goal of the time before may still stand there as active,
+   and a start failure only when the line is not already in that file.
+
+`--dry-run` prints the text and the argv and changes nothing.
+
 ## numaru sessions (`src/sessions.ts`)
 
 - Session store layout: `<sessionsDir>/--<cwd with "/" replaced by "-" and the leading "/" removed>--/`
@@ -239,11 +257,16 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   objection (several reasons joined by `; `), sets status back to `working`, clears the claim, prompts the lane
   pane with the reason and prints `OBJECTED <key> delivery=<outcome>`. After the window it is refused (exit 2),
   and so is a closed lane (`OBJECT_REFUSED <key> closed`, exit 1).
+- `tell <key> --text TEXT [--done TEXT]` (`src/tell.ts`): prompts an open lane, for answers and follow-up jobs.
+  Refused (exit 1) for unknown, `closed`, `paused` and `done-claimed` lanes and done-syntax errors. `--done`
+  replaces the lane's signals (status `working`) before the text goes out, and the text names them. Delivered:
+  `TOLD <key> <state>`, `lastActivityAt` set. Otherwise `TELL_UNVERIFIED <key> <reason>`, exit 3, with the new
+  signals kept.
 - `close <key> [--note TEXT]`: refuses a closed lane (`CLOSE_REFUSED <key> closed`, exit 1), else re-verifies
   every done signal live. All ok -> run `hooks.threadDone` (if set, with `{thread}`, `{key}`, `{text}` =
   redacted evidence, at most 60 s; left out when it uses `{thread}` and the lane has none; a failure prints
   `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close), `tabClose` (an adopted lane:
-  `paneClose` of its own pane only, since its tab may hold others), status `closed`, print
+  `paneClose` of its own pane only, since its tab may hold others, until a `reopen` gives it a tab), status `closed`, print
   `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
   `SIGNAL FAIL ...`, set status `not-done`, exit 2. A lane with no live pane still verifies and closes.
   The status is written `closed` before the hook and the tab. When the lane's status or claim changed while
@@ -309,7 +332,7 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
   - quiet > postAfterMin and no report at all: print `NO-REPORT <key>`, once per postAfterMin.
   - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,
     once per pause (counted in the lane's `pausedWork`); it stays paused and nothing is sent to it.
-  - a lane whose pane is gone prints `LOST <key>` (once; recorded in history).
+  - a lane whose pane is gone prints `LOST <key>` (once, and once more after a `reopen`; recorded in history).
 - `dead-panes [--loop MIN]`: every pane of `panes()` except `leadPane`, `ignorePanes` and foreign
   `workspaces`, whose status (from `agents()`, else from the pane list) is `unknown` or missing. The last
   5 lines of its screen contain any of `deadPanePatterns`, in any letter case, and are the same on two
@@ -402,9 +425,9 @@ API error string. Errors never show the bot token of a Telegram address.
 
 ## CLI contract
 
-Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
+Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
+(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
 `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`,
 `CLOSED_LANES`, `SESSION_CHANGED`, `SESSION_SAVED`, `UNREGISTERED`).

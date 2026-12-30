@@ -12,7 +12,7 @@ import { claimDone, closeLane, objectDone, watchLoop, type FlowDeps } from "./fl
 import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
 import { Herdr } from "./herdr.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
-import { adoptLane, launchLane, type LaunchDeps } from "./launch.ts";
+import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
 import { reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
 import { inboundLoop, type TgGate } from "./messenger/telegram.ts";
@@ -21,6 +21,7 @@ import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
 import { reportLane } from "./relay.ts";
+import { tellLane } from "./tell.ts";
 import { fetchHttp, realClock, spawnRunner } from "./types.ts";
 import { UsageError } from "./usage.ts";
 import { Worklog } from "./worklog.ts";
@@ -34,6 +35,14 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   adopt: {
     usage: "adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]",
     desc: "register an existing agent pane as a lane without starting anything",
+  },
+  reopen: {
+    usage: "reopen <key> [--text TEXT] [--done TEXT] [--dry-run]",
+    desc: "open a closed or stopped lane again in a new tab, on its recorded session",
+  },
+  tell: {
+    usage: "tell <key> --text TEXT [--done TEXT]",
+    desc: "give an open lane an answer, or a follow-up job with its own done signals",
   },
   "claim-done": {
     usage: "claim-done [<key>] --evidence TEXT",
@@ -260,6 +269,31 @@ const main = async (argv: string[]): Promise<number> => {
         ...(values.thread !== undefined ? { thread: values.thread } : {}),
       });
       return emit(result);
+    }
+
+    case "reopen": {
+      const { values, positionals } = parseCommand({
+        args: rest,
+        options: { text: { type: "string" }, done: { type: "string" }, "dry-run": { type: "boolean" } },
+        allowPositionals: true,
+      });
+      const result = await reopenLane(launchDeps, {
+        key: needPos(cmd, positionals, 0, "key"),
+        ...(values.text !== undefined ? { text: values.text } : {}),
+        ...(values.done !== undefined ? { done: values.done } : {}),
+        ...(values["dry-run"] === true ? { dryRun: true } : {}),
+      });
+      return emit(result);
+    }
+
+    case "tell": {
+      const { values, positionals } = parseCommand({
+        args: rest,
+        options: { text: { type: "string" }, done: { type: "string" } },
+        allowPositionals: true,
+      });
+      const key = needPos(cmd, positionals, 0, "key");
+      return emit(await tellLane(flowDeps, key, need(cmd, values.text, "text"), values.done));
     }
 
     case "claim-done": {

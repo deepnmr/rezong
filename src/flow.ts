@@ -4,7 +4,7 @@ import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
 import { runTicks } from "./loop.ts";
-import { Registry, withStatus, type Lane, type Receipt } from "./registry.ts";
+import { Registry, REOPENED_NOTE, withStatus, type Lane, type Receipt } from "./registry.ts";
 import { announceReports, redact } from "./relay.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
@@ -213,8 +213,12 @@ export const closeLane = async (
   return { lines, code: 0, outcome: "closed", results };
 };
 
-/** An adopted lane was given a pane in a tab that may hold others, even the lead; only a launched one owns its tab. */
-const wasAdopted = (lane: Lane): boolean => lane.history[0]?.note === "adopted";
+/**
+ * An adopted lane was given a pane in a tab that may hold others, even the lead; a launched one owns its tab,
+ * and so does an adopted one that was opened again, since `reopen` makes a tab for it.
+ */
+const wasAdopted = (lane: Lane): boolean =>
+  lane.history[0]?.note === "adopted" && !lane.history.some((item) => item.note === REOPENED_NOTE);
 
 /** Who besides the lane is still working in the tree. */
 const userOf = async (deps: FlowDeps, lane: Lane, tree: Worktree): Promise<string | undefined> => {

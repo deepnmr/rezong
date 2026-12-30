@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { configPath, type RezongConfig } from "../src/config.ts";
 import { Herdr } from "../src/herdr.ts";
-import { adoptLane, launchLane, type LaunchDeps } from "../src/launch.ts";
-import { Registry } from "../src/registry.ts";
+import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "../src/launch.ts";
+import { Registry, type Lane } from "../src/registry.ts";
 import { sessionDirFor } from "../src/sessions.ts";
 import type { Clock } from "../src/types.ts";
 import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
@@ -42,7 +42,7 @@ const setup = (over: Partial<RezongConfig> = {}, clockOver?: Clock): Setup => {
   const clock = fakeClock(START_MS);
   const briefFile = join(state.dir, "brief.md");
   writeFileSync(briefFile, "Do the thing.\nCarefully.");
-  const deps: LaunchDeps = { config, herdr, run, registry, clock: clockOver ?? clock, cliPath: CLI };
+  const deps: LaunchDeps = { config, herdr, run, registry, clock: clockOver ?? clock, cliPath: CLI, folderExists: () => true };
   return { world, config, registry, clock, deps, briefFile, stateDir: config.stateDir };
 };
 
@@ -373,4 +373,161 @@ test("adopt registers an existing agent pane and refuses an unknown one", async 
   expect(unknown.code).toBe(1);
   expect(unknown.lines.join("\n")).toContain("w:p99");
   expect(await registry.read("beta")).toBeNull();
+});
+
+const closedLane = (over: Partial<Lane> = {}): Lane => ({
+  key: "alpha",
+  title: "Alpha work",
+  thread: "C1:9",
+  brief: "/state/alpha.brief.md",
+  done: "file /tmp/alpha-out.txt",
+  cwd: "/repo",
+  model: "m",
+  pane: "w:p1",
+  tab: "w:t1",
+  session: UUID,
+  openedAt: new Date(START_MS - 3_600_000).toISOString(),
+  status: "closed",
+  claim: { at: new Date(START_MS - 60_000).toISOString(), evidence: "done" },
+  lastActivityAt: START_MS - 60_000,
+  lastNudgeAt: START_MS - 120_000,
+  history: [],
+  ...over,
+});
+const followUp = { key: "alpha", text: "Also fix the footer.", done: "file /tmp/footer.txt" };
+
+/** The session goes on in its file while the clock runs, as a resumed agent would write it. */
+const resumingClock = (state: Setup, goalState: string): Clock => ({
+  now: state.clock.now,
+  sleep: async (ms) => {
+    state.clock.advance(ms);
+    const dir = sessionDirFor(state.config.sessionsDir, "/repo");
+    const stamp = new Date(START_MS - 3_600_000).toISOString().replaceAll(":", "-").replaceAll(".", "-");
+    const data = { goal: { state: goalState }, paused: false };
+    appendFileSync(
+      join(dir, `${stamp}_${UUID}.jsonl`),
+      `${JSON.stringify({ type: "custom", customType: "layer:numaru:numaru:goal", data })}\n`,
+    );
+  },
+});
+
+test("reopen brings a closed lane back in a new tab with its session, the new text and new signals", async () => {
+  const state = setup();
+  const { world, registry, config } = state;
+  writeLaneSession(config, "alpha", START_MS - 3_600_000, false);
+  await registry.write(closedLane());
+
+  const { lines, code } = await reopenLane({ ...state.deps, clock: resumingClock(state, "active") }, followUp);
+  expect(lines).toEqual([`REOPENED alpha pane=w:p9 tab=w:t9 session=${UUID}`, "STARTUP_OK alpha w:p9"]);
+  expect(code).toBe(0);
+  expect(world.tabsCreated[0]).toMatchObject({ cwd: "/repo", label: "alpha" });
+  expect(world.runs[0]?.command).toStartWith(`nmr --session ${UUID} `);
+
+  const lane = await registry.read("alpha");
+  expect(lane).toMatchObject({ status: "working", pane: "w:p9", tab: "w:t9", session: UUID, done: followUp.done });
+  expect(lane?.brief).toBe("/state/alpha.brief.md");
+  expect(lane?.claim).toBeUndefined();
+  expect(lane?.lastNudgeAt).toBeUndefined();
+  expect(lane?.history.at(-1)?.note).toBe("reopened");
+  const text = await Bun.file(join(config.stateDir, "lanes", "alpha.reopen.md")).text();
+  expect(text).toContain("Also fix the footer.");
+  expect(text).toContain("/state/alpha.brief.md");
+  expect(text).toContain(`Done signals: ${followUp.done}`);
+});
+
+test("reopen does not take the goal the session had before for a start", async () => {
+  const state = setup({ startupWaitSeconds: 30 });
+  writeLaneSession(state.config, "alpha", START_MS - 3_600_000, true);
+  await state.registry.write(closedLane());
+  const { lines, code } = await reopenLane(state.deps, followUp);
+  expect(code).toBe(3);
+  expect(lines[1]).toStartWith("STARTUP_NO_GOAL alpha");
+});
+
+test("reopen names a new start failure, not the one the session already shows", async () => {
+  const limit = "You've hit your \"weekly\" usage limit, resets 3pm";
+  const reopened = async (screen: string): Promise<string | undefined> => {
+    const state = setup({ startupWaitSeconds: 30 });
+    writeLaneSession(state.config, "alpha", START_MS - 3_600_000, false);
+    const stamp = new Date(START_MS - 3_600_000).toISOString().replaceAll(":", "-").replaceAll(".", "-");
+    const file = join(sessionDirFor(state.config.sessionsDir, "/repo"), `${stamp}_${UUID}.jsonl`);
+    appendFileSync(file, `${JSON.stringify({ type: "message", message: { role: "assistant", content: limit } })}\n`);
+    await state.registry.write(closedLane({ status: "working" }));
+    state.world.screens["w:p9"] = [screen];
+    return (await reopenLane(withStatus(state, "idle"), { key: "alpha" })).lines[1];
+  };
+  expect(await reopened(limit)).toStartWith("STARTUP_NO_GOAL alpha");
+  expect(await reopened(`${limit}\nNo API key found for anthropic.`)).toBe(
+    "STARTUP_ERROR alpha: No API key found for anthropic.",
+  );
+});
+
+test("a reopened lane reports to the same lead and starts with fresh marks", async () => {
+  const state = setup();
+  writeLaneSession(state.config, "alpha", START_MS - 3_600_000, false);
+  await state.registry.write(closedLane({ claimAnnounced: true, pausedWork: 2 }));
+  process.env["REZONG_LEAD_PANE"] = "w:p0";
+  try {
+    await reopenLane({ ...state.deps, clock: resumingClock(state, "active") }, followUp);
+  } finally {
+    delete process.env["REZONG_LEAD_PANE"];
+  }
+  expect(state.world.tabsCreated[0]?.env).toContain("REZONG_LEAD_PANE=w:p0");
+  const lane = await state.registry.read("alpha");
+  expect(lane?.claimAnnounced).toBeUndefined();
+  expect(lane?.pausedWork).toBeUndefined();
+});
+
+test("a stopped lane reopens without new text or signals; one whose agent runs does not", async () => {
+  const state = setup();
+  const { world, registry, config } = state;
+  writeLaneSession(config, "alpha", START_MS - 3_600_000, true);
+  world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "numaru", agent_status: "idle" });
+  await registry.write(closedLane({ status: "working" }));
+
+  const running = await reopenLane(state.deps, { key: "alpha" });
+  expect(running.code).toBe(1);
+  expect(running.lines[0]).toContain("still runs in w:p1");
+  expect(world.tabsCreated).toEqual([]);
+
+  world.shellInFront.push("w:p1");
+  const stopped = await reopenLane({ ...state.deps, clock: resumingClock(state, "active") }, { key: "alpha" });
+  expect(stopped.code).toBe(0);
+  expect((await registry.read("alpha"))?.done).toBe("file /tmp/alpha-out.txt");
+});
+
+test("reopen refuses what it cannot bring back, and starts nothing", async () => {
+  const { deps, world, registry, config } = setup();
+  const refusal = async (input: Parameters<typeof reopenLane>[1], given = deps): Promise<string> => {
+    const { lines, code } = await reopenLane(given, input);
+    expect(code).toBe(1);
+    return lines.join("\n");
+  };
+  expect(await refusal(followUp)).toContain("unknown lane");
+  await registry.write(closedLane());
+  expect(await refusal(followUp)).toContain("session file");
+  writeLaneSession(config, "alpha", START_MS - 3_600_000, false);
+  expect(await refusal({ key: "alpha", text: "more" })).toContain("--done");
+  expect(await refusal({ key: "alpha", done: followUp.done })).toContain("--text");
+  expect(await refusal({ ...followUp, done: "cmd a | b" })).toContain("sh -c");
+  expect(await refusal(followUp, { ...deps, folderExists: () => false })).toContain("make /repo again");
+  await registry.write(closedLane({ status: "done-claimed" }));
+  expect(await refusal(followUp)).toContain("claim");
+  const { session: _session, ...unrecorded } = closedLane({ openedAt: new Date(START_MS).toISOString() });
+  await registry.write(unrecorded);
+  expect(await refusal(followUp)).toContain("no session");
+  expect(world.tabsCreated).toEqual([]);
+});
+
+test("reopen --dry-run shows the text and the argv and changes nothing", async () => {
+  const { deps, world, registry, config } = setup();
+  writeLaneSession(config, "alpha", START_MS - 3_600_000, false);
+  await registry.write(closedLane());
+  const { lines, code } = await reopenLane(deps, { ...followUp, dryRun: true });
+  expect(code).toBe(0);
+  expect(lines[0]).toContain("Also fix the footer.");
+  expect(lines[1]).toStartWith(`ARGV ["nmr","--session","${UUID}"`);
+  expect(world.tabsCreated).toEqual([]);
+  expect((await registry.read("alpha"))?.status).toBe("closed");
+  expect(existsSync(join(config.stateDir, "lanes", "alpha.reopen.md"))).toBe(false);
 });

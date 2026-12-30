@@ -86,6 +86,17 @@ export const sessionsBegun = (sessionsDir: string, cwd: string, fromMs: number, 
   });
 };
 
+/** The text of session `id` of `cwd`, undefined when there is no such file. */
+export const sessionText = (sessionsDir: string, cwd: string, id: string): string | undefined => {
+  const dir = sessionDirFor(sessionsDir, cwd);
+  try {
+    const name = readdirSync(dir).find((item) => sessionFileInfo(item)?.id === id);
+    return name === undefined ? undefined : readFileSync(join(dir, name), "utf8");
+  } catch {
+    return undefined;
+  }
+};
+
 /** Newest session of lane `key` in `cwd` started at or after `sinceMs` minus 5 s slack. */
 export const laneSessionFile = (
   sessionsDir: string,

@@ -43,6 +43,7 @@ defaults (JSON has no comments, so the explanation follows below):
   "leadPane": "pane-0001",
   "defaultCwd": "~",
   "agentCommand": ["nmr", "--model", "{model}", "{prompt}"],
+  "reopenCommand": ["nmr", "--session", "{session}", "{prompt}"],
   "defaultModel": "anthropic/claude-fable-5",
   "launchKeywords": "ulw set goal and work",
   "startupWaitSeconds": 180,
@@ -73,6 +74,8 @@ Key by key (defaults in parentheses):
 - `defaultCwd` (home): where lanes start when `launch --cwd` is not given.
 - `agentCommand` (`["nmr","--model","{model}","{prompt}"]`): argv template for the lane
   agent; `{model}` and `{prompt}` are replaced as whole arguments, never shell-split.
+- `reopenCommand` (`["nmr","--session","{session}","{prompt}"]`): the same for `reopen`, which
+  continues a recorded session. A flag you add to `agentCommand` belongs here too.
 - `defaultModel` (`"anthropic/claude-fable-5"`): used when `launch --model` is absent.
 - `launchKeywords` (`"ulw set goal and work"`): prepended to every lane prompt.
 - `startupWaitSeconds` (`180`): how long `launch` waits for a ready agent with an active goal.

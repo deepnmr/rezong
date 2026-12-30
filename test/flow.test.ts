@@ -304,6 +304,13 @@ describe("what a close takes with it", () => {
     expect(world.tabsClosed).toEqual(["w:t1"]);
   });
 
+  test("an adopted lane that was opened again owns the tab made for it", async () => {
+    const at = new Date(START).toISOString();
+    await registry.write(lane("alpha", { history: [...adopted, { at, status: "working", note: "reopened" }] }));
+    await closeLane(deps, "alpha");
+    expect(world.tabsClosed).toEqual(["w:t1"]);
+  });
+
   test("unpushed work stops the automatic close and goes back to the lane with its path", async () => {
     world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo", unpushed: 2 }] });
     await registry.write(lane("alpha"));

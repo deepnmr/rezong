@@ -60,6 +60,29 @@ after 15 s) until `startupWaitSeconds`:
 `rezong adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]` registers
 an already-running agent pane as a lane (status `working`) without starting anything.
 
+### Follow-up work: tell and reopen
+
+More work for a job that already had a lane goes to that lane, which still knows the matter.
+
+| the lane is | command |
+|---|---|
+| open (`working`, `not-done`) | `rezong tell <key> --text "..." --done "..."` |
+| `paused` | `rezong resume <key>` when the owner lets it go on, then `tell` |
+| `done-claimed` | `object-done` if the new wish shows the job is not finished; else let `watch` close it, then `reopen` |
+| `closed` | `rezong reopen <key> --text "..." --done "..."` |
+
+- New work needs **new done signals**. The old ones already hold, so with them the next claim
+  would close the lane with nothing proven. `reopen` insists on `--done` for a closed lane;
+  with `tell` you must think of it. A mere answer to a question needs none.
+- `tell` prints `TOLD <key> <state>`, or `TELL_UNVERIFIED <key> <reason>` (exit 3): look at the
+  pane before you send it again, the text may have arrived.
+- `reopen` continues the recorded session in a new tab, prints
+  `REOPENED <key> pane=<p> tab=<t> session=<id>` and then the startup lines above. The text goes
+  to `<stateDir>/lanes/<key>.reopen.md` with a fresh footer. `--dry-run` shows it first.
+- `rezong sync --all` lists closed lanes with thread and session: find the lane by its thread.
+- When `reopen` is refused because the session is not on record or its file is gone, launch a new
+  lane under a new key and put what the old one did into the brief.
+
 ## Reporting and checkpoints
 
 - `rezong report <key> --kind milestone|blocker|question|halted|done --text TEXT` appends
@@ -141,5 +164,5 @@ on each verification; nothing is cached.
 
 ## Exit codes
 
-0 ok · 2 verification failed (close/object-done) · 3 startup or pause/resume unverified ·
+0 ok · 2 verification failed (close/object-done) · 3 startup, pause/resume or tell unverified ·
 4 can-launch hold · 1 usage or unexpected error.

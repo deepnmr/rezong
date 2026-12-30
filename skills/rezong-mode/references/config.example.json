@@ -6,6 +6,7 @@
   "leadPane": "pane-d4e5f6",
   "defaultCwd": "~/project",
   "agentCommand": ["nmr", "--model", "{model}", "{prompt}"],
+  "reopenCommand": ["nmr", "--session", "{session}", "{prompt}"],
   "defaultModel": "anthropic/claude-fable-5",
   "launchKeywords": "ulw set goal and work",
   "startupWaitSeconds": 180,
