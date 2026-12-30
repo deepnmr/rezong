@@ -1,8 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { sendCommand, transcribeCommand, type MessengerDeps } from "../src/messenger/commands.ts";
 import type { ExecResult } from "../src/types.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "rezong-msg-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const TOKENS: Record<string, string> = { SLACK_TOKEN: "xoxb", TELEGRAM_TOKEN: "TG", DISCORD_TOKEN: "DC" };
 
@@ -20,6 +26,7 @@ const setup = (route: (url: string) => FakeRoute, exec: ExecResult = { code: 0, 
     env: (name) => TOKENS[name],
     print: (line) => lines.push(line),
     usage: "usage: rezong test",
+    stateDir: dir,
   };
   return { deps, http, lines, ran };
 };
@@ -84,5 +91,36 @@ describe("transcribe", () => {
   test("a failing hook is an error with its stderr", async () => {
     const { deps } = setup(() => ({ body: {} }), { code: 2, out: "", err: "no model\n" });
     await expect(transcribeCommand(deps, ["/a.ogg"], ["stt", "{file}"])).rejects.toThrow("transcribe failed: no model");
+  });
+
+  test("a hook that ends well without any text is an error", async () => {
+    for (const out of ["", " \n\n"]) {
+      const { deps, lines } = setup(() => ({ body: {} }), { code: 0, out, err: "" });
+      await expect(transcribeCommand(deps, ["/a.ogg"], ["stt", "{file}"])).rejects.toThrow("no text");
+      expect(lines).toEqual([]);
+    }
+  });
+
+  test("--telegram fetches the voice file by its id and hands the saved file to the hook", async () => {
+    const { deps, http, lines, ran } = setup(
+      (url) =>
+        url.endsWith("/getFile")
+          ? { body: { ok: true, result: { file_unique_id: "AgAD_x", file_path: "voice/file_12.oga" } } }
+          : { body: "OggS-bytes" },
+      { code: 0, out: "call me back\n", err: "" },
+    );
+    expect(await transcribeCommand(deps, ["--telegram", "FILE1"], ["stt", "{file}"])).toBe(0);
+    expect(bodyOf(http)).toEqual({ file_id: "FILE1" });
+    expect(http.requests[1]?.url).toBe("https://api.telegram.org/file/botTG/voice/file_12.oga");
+    const saved = join(dir, "voice", "AgAD_x.oga");
+    expect(ran).toEqual([["stt", saved]]);
+    expect(readFileSync(saved, "utf8")).toBe("OggS-bytes");
+    expect(lines).toEqual(["call me back"]);
+  });
+
+  test("--telegram surfaces what Telegram says and runs no hook", async () => {
+    const { deps, ran } = setup(() => ({ status: 400, body: { ok: false, description: "file is too big" } }));
+    await expect(transcribeCommand(deps, ["--telegram", "F"], ["stt", "{file}"])).rejects.toThrow("file is too big");
+    expect(ran).toEqual([]);
   });
 });

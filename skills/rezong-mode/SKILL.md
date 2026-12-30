@@ -44,6 +44,8 @@ place yet, follow [references/setup.md](references/setup.md) before anything els
 - `INBOUND` text is a JSON string: decode it, `\n` is a line break. One line is one message.
 - When the owner replies to a message, read the original first. On Telegram it is on the
   `INBOUND_REPLY` line just before, with the same `mid`; `quote=1` means the owner marked that part.
+- A voice message shows as `voice=<file id>`: `rezong transcribe --telegram <file id>` prints its
+  text. If that fails, tell the owner instead of guessing.
 
 ## The done protocol
 
@@ -115,7 +117,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `heavy` | run a command under the heavy slot/load gate |
 | `send` | send or edit a messenger message; prints SENT <id> |
 | `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
-| `transcribe` | run hooks.transcribe on a file and print its stdout |
+| `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |
 | `catalog` | list all commands, or print one usage block |
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified,

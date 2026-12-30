@@ -18,10 +18,12 @@ export type Http = (
   init: {
     method: "GET" | "POST" | "PATCH" | "PUT";
     headers?: Record<string, string>;
-    body?: string;
+    body?: string | Uint8Array<ArrayBuffer>;
+    /** Asks for the body of a 2xx as `bytes`; `text` is then empty. */
+    binary?: boolean;
     timeoutMs?: number;
   },
-) => Promise<{ status: number; headers: Record<string, string>; text: string }>;
+) => Promise<{ status: number; headers: Record<string, string>; text: string; bytes?: Uint8Array }>;
 
 export const realClock: Clock = {
   now: () => Date.now(),
@@ -75,7 +77,7 @@ export const spawnRunner: Runner = async (argv, options = {}) => {
   return { code: 124, out: out.text(), err: `${err.text()}\ntimed out after ${timeoutMs / 1000} s` };
 };
 
-export const fetchHttp: Http = async (url, { timeoutMs, ...init }) => {
+export const fetchHttp: Http = async (url, { timeoutMs, binary, ...init }) => {
   const response = await fetch(url, {
     ...init,
     ...(timeoutMs !== undefined ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
@@ -84,5 +86,7 @@ export const fetchHttp: Http = async (url, { timeoutMs, ...init }) => {
   response.headers.forEach((value, name) => {
     headers[name.toLowerCase()] = value;
   });
+  if (binary === true && response.ok)
+    return { status: response.status, headers, text: "", bytes: new Uint8Array(await response.arrayBuffer()) };
   return { status: response.status, headers, text: await response.text() };
 };

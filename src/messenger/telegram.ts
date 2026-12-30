@@ -1,7 +1,7 @@
 import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
 
 import type { Clock, Http } from "../types.ts";
-import { MessengerError, request } from "./http.ts";
+import { download, MessengerError, request } from "./http.ts";
 
 type TgMessage = {
   message_id: number;
@@ -17,6 +17,9 @@ type TgMessage = {
   external_reply?: object;
   /** The part of the original the sender marked. */
   quote?: { text: string };
+  voice?: { file_id: string };
+  audio?: { file_id: string };
+  video_note?: { file_id: string };
 };
 
 type TgUpdate = { update_id: number; message?: TgMessage; edited_message?: TgMessage };
@@ -37,15 +40,35 @@ export class Telegram {
       edit === undefined
         ? { chat_id: chatId, text, ...(options?.topic !== undefined ? { message_thread_id: options.topic } : {}) }
         : { chat_id: chatId, message_id: edit, text };
+    const result = await this.call<{ message_id?: number }>(method, payload);
+    if (typeof result.message_id !== "number") throw new MessengerError(`telegram ${method}: no message id`);
+    return result.message_id;
+  }
+
+  /** Fetches a file by the `file_id` of a message. Bots get files up to 20 MB. */
+  async file(fileId: string): Promise<{ name: string; bytes: Uint8Array }> {
+    const file = await this.call<{ file_unique_id?: string; file_path?: string }>("getFile", { file_id: fileId });
+    if (file.file_path === undefined) throw new MessengerError("telegram getFile: no file path");
+    const id = (file.file_unique_id ?? "file").replace(/[^A-Za-z0-9_-]/g, "_");
+    const ending = /\.[A-Za-z0-9]+$/.exec(file.file_path)?.[0] ?? "";
+    const bytes = await download(
+      this.http,
+      this.clock,
+      `https://api.telegram.org/file/bot${this.token}/${file.file_path}`,
+    );
+    return { name: `${id}${ending}`, bytes };
+  }
+
+  private async call<Result>(method: string, payload: object): Promise<Result> {
     const body = await request(this.http, this.clock, `https://api.telegram.org/bot${this.token}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const json = JSON.parse(body) as { ok?: boolean; description?: string; result?: { message_id?: number } };
-    if (json.ok !== true || typeof json.result?.message_id !== "number")
+    const json = JSON.parse(body) as { ok?: boolean; description?: string; result?: Result };
+    if (json.ok !== true || json.result === undefined)
       throw new MessengerError(`telegram ${method}: ${json.description ?? "unknown error"}`);
-    return json.result.message_id;
+    return json.result;
   }
 }
 
@@ -108,23 +131,29 @@ const forwardOf = (message: TgMessage): string => {
   return ` forward=${origin.type}${id === undefined ? "" : `:${id}`}`;
 };
 
-type Reply = { target: string; from: string; text: string; quoted: boolean };
+/** The file id `transcribe --telegram` takes. */
+const voiceOf = (message: TgMessage): string => {
+  const id = (message.voice ?? message.audio ?? message.video_note)?.file_id;
+  return id === undefined ? "" : ` voice=${id}`;
+};
+
+type Reply = { target: string; marks: string; text: string };
 
 const replyOf = (message: TgMessage): Reply | undefined => {
   const original = message.reply_to_message;
   const quote = message.quote?.text;
+  const quoted = quote === undefined ? "" : " quote=1";
   if (original !== undefined) {
     // Telegram marks every message of a forum topic as a reply to the topic's opening message.
     if (message.is_topic_message === true && original.message_id === message.message_thread_id) return undefined;
     return {
       target: String(original.message_id),
-      from: String(original.from?.id ?? "unknown"),
+      marks: ` from=${original.from?.id ?? "unknown"}${quoted}${voiceOf(original)}`,
       text: quote ?? textOf(original),
-      quoted: quote !== undefined,
     };
   }
   if (message.external_reply === undefined) return undefined;
-  return { target: "external", from: "unknown", text: quote ?? "<unavailable>", quoted: quote !== undefined };
+  return { target: "external", marks: ` from=unknown${quoted}`, text: quote ?? "<unavailable>" };
 };
 
 /** The lines for one message of the owner: the original it replies to, if any, then the message. */
@@ -132,11 +161,11 @@ const inboundLines = (message: TgMessage, edited: boolean): string[] => {
   const mid = `telegram mid=${message.message_id}`;
   const topic = message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`;
   const reply = replyOf(message);
-  const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${reply ? ` reply=${reply.target}` : ""}`;
+  const target = reply === undefined ? "" : ` reply=${reply.target}`;
+  const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${target}${voiceOf(message)}`;
   const line = `INBOUND ${mid} thread=${message.chat.id}${topic}${marks} | ${oneLine(textOf(message))}`;
   if (reply === undefined) return [line];
-  const quoted = reply.quoted ? " quote=1" : "";
-  return [`INBOUND_REPLY ${mid} reply=${reply.target} from=${reply.from}${quoted} | ${oneLine(reply.text)}`, line];
+  return [`INBOUND_REPLY ${mid}${target}${reply.marks} | ${oneLine(reply.text)}`, line];
 };
 
 /**

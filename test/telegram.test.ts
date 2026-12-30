@@ -77,6 +77,8 @@ type Msg = {
   reply_to_message?: Msg;
   external_reply?: { message_id?: number };
   quote?: { text: string };
+  voice?: { file_id: string };
+  audio?: { file_id: string };
 };
 type Update = { update_id: number; message?: Msg; edited_message?: Msg };
 
@@ -222,6 +224,25 @@ describe("inboundLoop", () => {
       'INBOUND telegram mid=6 thread=9 reply=3 | "no"',
       'INBOUND_REPLY telegram mid=7 reply=external from=unknown quote=1 | "q"',
       'INBOUND telegram mid=7 thread=9 reply=external | "see"',
+    ]);
+  });
+
+  test("voice and audio carry the file id for transcribe, on the original of a reply too", async () => {
+    const from = { id: 77 };
+    const chat = { id: 9 };
+    const voice = { message_id: 1, from, chat, voice: { file_id: "V1" } };
+    const { lines } = await runOnce(
+      [
+        { update_id: 1, message: voice },
+        { update_id: 2, message: { message_id: 2, from, chat, audio: { file_id: "A2" }, reply_to_message: voice } },
+      ],
+      gate,
+      file("r"),
+    );
+    expect(lines).toEqual([
+      'INBOUND telegram mid=1 thread=9 voice=V1 | "<media>"',
+      'INBOUND_REPLY telegram mid=2 reply=1 from=77 voice=V1 | "<media>"',
+      'INBOUND telegram mid=2 thread=9 reply=1 voice=A2 | "<media>"',
     ]);
   });
 

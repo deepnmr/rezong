@@ -323,11 +323,11 @@ API error string. Errors never show the bot token of a Telegram address.
   long-polls `getUpdates` (timeout 50 s) with the offset persisted at `<stateDir>/telegram-offset`
   after processing (at-least-once); only messages whose `from.id` equals `REZONG_TELEGRAM_OWNER_ID`
   (and, when set, whose chat is `REZONG_TELEGRAM_GROUP_ID` / topic `REZONG_TELEGRAM_TOPIC_ID`) print
-  `INBOUND telegram mid=<id> thread=<chat[:topic]>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>] |
+  `INBOUND telegram mid=<id> thread=<chat[:topic]>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>][ voice=<file id>] |
   <text>`; others print `INBOUND_SKIP <reason>`. `<text>` is always one JSON string (`"<media>"` when
   the message has none), so a message is one line however many lines it holds. `forward=` marks a
   forwarded text with the origin's type (`user`, `hidden_user`, `chat`, `channel`) and id. A reply is
-  preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1] | <original>`,
+  preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1][ voice=<file id>] | <original>`,
   the original as a JSON string, or only the part the owner marked (`quote=1`); `reply=external` means
   the original is in another chat (without a marked part its text is `"<unavailable>"`). The opening message of a forum topic does not count as an original.
 - `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?})`; a
@@ -340,7 +340,10 @@ API error string. Errors never show the bot token of a Telegram address.
   number equal to `--to` is the chat, any other positive number a topic. Values that start with a dash,
   as Telegram group ids do, work both as `--name value` and `--name=value`, for every command
   (`src/args.ts`); only another option of the same command is not taken as the value;
-  `transcribe <file>` runs `hooks.transcribe` with `{file}` and prints its stdout.
+  `transcribe <file>` runs `hooks.transcribe` with `{file}` and prints its stdout; a nonzero exit or an
+  output without text is an error (exit 1). `transcribe --telegram FILE_ID` first fetches the voice,
+  audio or video note named by `voice=` (`getFile`, at most 20 MB) to
+  `<stateDir>/voice/<file_unique_id><ending>`, readable by the owner only, and keeps it there.
 
 ## Ops (`src/cli.ts` helpers)
 

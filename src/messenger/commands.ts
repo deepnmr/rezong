@@ -1,6 +1,9 @@
 // The messenger commands of the CLI (`send`, `transcribe`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { parseCommand } from "../args.ts";
 import { fill } from "../config.ts";
 import type { Clock, Http, Runner } from "../types.ts";
@@ -18,6 +21,8 @@ export type MessengerDeps = {
   print: (line: string) => void;
   /** The usage line of the running command, for error messages. */
   usage: string;
+  /** Fetched voice files are kept in `<stateDir>/voice`. */
+  stateDir: string;
 };
 
 const required = (deps: MessengerDeps, value: string | undefined, what: string): string => {
@@ -86,16 +91,34 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
   return 0;
 };
 
-/** `transcribe <file>`: the hook's stdout is the text. */
+const fetchVoice = async (deps: MessengerDeps, fileId: string): Promise<string> => {
+  const { name, bytes } = await telegramOf(deps, "transcribe").file(fileId);
+  const folder = join(deps.stateDir, "voice");
+  await mkdir(folder, { recursive: true });
+  const path = join(folder, name);
+  await writeFile(path, bytes, { mode: 0o600 });
+  return path;
+};
+
+/** `transcribe <file> | --telegram FILE_ID`: the hook's stdout is the text; no text is an error. */
 export const transcribeCommand = async (
   deps: MessengerDeps,
   args: readonly string[],
   hook: readonly string[] | undefined,
 ): Promise<number> => {
-  const file = required(deps, args[0], "transcribe: <file>");
+  const { values, positionals } = parseCommand({
+    args,
+    options: { telegram: { type: "string" } },
+    allowPositionals: true,
+  });
   if (hook === undefined) throw new UsageError("transcribe: hooks.transcribe is not configured");
+  const file =
+    values.telegram !== undefined
+      ? await fetchVoice(deps, required(deps, values.telegram, "transcribe: --telegram"))
+      : required(deps, positionals[0], "transcribe: <file>");
   const result = await deps.run(fill(hook, { file }));
   if (result.code !== 0) throw new Error(`transcribe failed: ${result.err.trim() || `exit ${result.code}`}`);
+  if (result.out.trim() === "") throw new Error(`transcribe failed: the hook printed no text for ${file}`);
   deps.print(result.out.replace(/\n$/, ""));
   return 0;
 };

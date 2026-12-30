@@ -26,18 +26,18 @@ const shown = (url: string): string => url.replace(/\/bot[^/]+\//, "/bot<token>/
 /**
  * One HTTP call with messenger semantics: 429 and 5xx are tried again, up to 5 attempts in all.
  * The wait is what the server asks for, else 1 s doubled per attempt; never over 60 s. Any other
- * non-2xx throws `MessengerError` with the status and a body excerpt; a 2xx returns the body text.
+ * non-2xx throws `MessengerError` with the status and a body excerpt; a 2xx returns the response.
  */
-export const request = async (
+const exchange = async (
   http: Http,
   clock: Clock,
   url: string,
   init: Parameters<Http>[1],
   attempts = MAX_ATTEMPTS,
-): Promise<string> => {
+): ReturnType<Http> => {
   for (let attempt = 1; ; attempt++) {
     const response = await http(url, init);
-    if (response.status >= 200 && response.status < 300) return response.text;
+    if (response.status >= 200 && response.status < 300) return response;
     const passing = response.status === 429 || response.status >= 500;
     if (!passing || attempt >= attempts) {
       const tried = passing && attempts > 1 ? ` after ${attempts} attempts` : "";
@@ -48,4 +48,14 @@ export const request = async (
     const seconds = askedSeconds(response.headers, response.text) || FIRST_WAIT_SECONDS * 2 ** (attempt - 1);
     await clock.sleep(Math.min(seconds, MAX_WAIT_SECONDS) * 1000);
   }
+};
+
+/** `exchange` for the API calls: returns the body text. */
+export const request = async (...call: Parameters<typeof exchange>): Promise<string> => (await exchange(...call)).text;
+
+/** `exchange` for a file: returns the bytes behind the address. */
+export const download = async (http: Http, clock: Clock, url: string): Promise<Uint8Array> => {
+  const { bytes } = await exchange(http, clock, url, { method: "GET", binary: true });
+  if (bytes === undefined || bytes.length === 0) throw new MessengerError(`GET ${shown(url)}: empty file`);
+  return bytes;
 };

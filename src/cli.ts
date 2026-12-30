@@ -84,7 +84,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     usage: "inbound telegram [--loop]",
     desc: "long-poll owner messages; offset persists at <stateDir>/telegram-offset",
   },
-  transcribe: { usage: "transcribe <file>", desc: "run hooks.transcribe on a file and print its stdout" },
+  transcribe: {
+    usage: "transcribe <file> | transcribe --telegram FILE_ID",
+    desc: "run hooks.transcribe on a file or a Telegram voice message and print its text",
+  },
   catalog: { usage: "catalog [cmd]", desc: "list all commands, or print one usage block" },
 };
 
@@ -176,6 +179,7 @@ const main = async (argv: string[]): Promise<number> => {
     env: envVar,
     print: (line) => console.log(line),
     usage: usageOf(cmd),
+    stateDir: config.stateDir,
   };
 
   const loopMinutes = async (loop: string | undefined, tick: () => Promise<string[]>): Promise<void> => {

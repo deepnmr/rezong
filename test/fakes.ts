@@ -253,13 +253,18 @@ export const fakeFetch = (
   handler: (url: string, init: { method: string; body?: string }) => FakeRoute,
 ): Http & { requests: { url: string; method: string; body?: string }[] } => {
   const requests: { url: string; method: string; body?: string }[] = [];
-  const http = (async (url, init) => {
-    requests.push({ url, method: init.method, ...(init.body !== undefined ? { body: init.body } : {}) });
+  const http = (async (url, given) => {
+    // Raw bytes are recorded as text, so a test compares them like any other body.
+    const body = given.body instanceof Uint8Array ? new TextDecoder().decode(given.body) : given.body;
+    const init = { method: given.method, ...(body !== undefined ? { body } : {}) };
+    requests.push({ url, ...init });
     const route = handler(url, init);
+    const text = typeof route.body === "string" ? route.body : JSON.stringify(route.body);
     return {
       status: route.status ?? 200,
       headers: route.headers ?? {},
-      text: typeof route.body === "string" ? route.body : JSON.stringify(route.body),
+      text,
+      ...(given.binary === true ? { bytes: new TextEncoder().encode(text) } : {}),
     };
   }) as Http & { requests: typeof requests };
   http.requests = requests;
