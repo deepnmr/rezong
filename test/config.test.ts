@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ConfigError, defaultConfig, envVar, fill, loadConfig } from "../src/config.ts";
+import { ConfigError, configPath, defaultConfig, envVar, fill, loadConfig } from "../src/config.ts";
 
 let dirs: string[] = [];
 const tmp = (): string => {
@@ -82,4 +82,47 @@ test("fill replaces placeholders as whole arguments, so spaces and quotes surviv
 
 test("fill leaves names alone that every object inherits", () => {
   expect(fill(["{constructor}", "{toString}"], {})).toEqual(["{constructor}", "{toString}"]);
+});
+
+const put = (path: string, text: string): void => {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, text);
+};
+
+test("an install that only has ~/.dori/config.json keeps its folder, config and state", async () => {
+  const home = tmp();
+  put(join(home, ".dori", "config.json"), JSON.stringify({ laneWorkspace: "w6" }));
+  expect(configPath(home)).toBe(join(home, ".dori", "config.json"));
+  const c = await loadConfig(configPath(home), home);
+  expect(c.laneWorkspace).toBe("w6");
+  expect(c.stateDir).toBe(join(home, ".dori", "state"));
+
+  put(join(home, ".dori", "config.json"), JSON.stringify({ stateDir: "~/elsewhere" }));
+  expect((await loadConfig(configPath(home), home)).stateDir).toBe(join(home, "elsewhere"));
+});
+
+test("~/.rezong wins over ~/.dori as soon as it holds a config or a state folder", async () => {
+  const withConfig = tmp();
+  put(join(withConfig, ".dori", "config.json"), "{}");
+  put(join(withConfig, ".rezong", "config.json"), "{}");
+  expect(configPath(withConfig)).toBe(join(withConfig, ".rezong", "config.json"));
+  expect((await loadConfig(configPath(withConfig), withConfig)).stateDir).toBe(join(withConfig, ".rezong", "state"));
+
+  const withState = tmp();
+  put(join(withState, ".dori", "config.json"), "{}");
+  mkdirSync(join(withState, ".rezong", "state"), { recursive: true });
+  expect(configPath(withState)).toBe(join(withState, ".rezong", "config.json"));
+
+  expect(configPath(tmp())).toEndWith(join(".rezong", "config.json"));
+});
+
+test("REZONG_CONFIG beats both folders", () => {
+  const home = tmp();
+  put(join(home, ".dori", "config.json"), "{}");
+  process.env["REZONG_CONFIG"] = "/given/config.json";
+  try {
+    expect(configPath(home)).toBe("/given/config.json");
+  } finally {
+    delete process.env["REZONG_CONFIG"];
+  }
 });

@@ -1,6 +1,7 @@
 // Every setting is one row of SETTINGS: its standard value and how a raw JSON value is accepted.
 // The config type, the defaults and the loader are all read off that table (docs/SPEC.md "Config").
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -107,7 +108,16 @@ export const envVar = (name: string, env: NodeJS.ProcessEnv = process.env): stri
   return undefined;
 };
 
-export const configPath = (): string => envVar("CONFIG") ?? join(homedir(), ".rezong", "config.json");
+const oldConfigPath = (home: string): string => join(home, ".dori", "config.json");
+
+/** Installs from before the rename keep `~/.dori` for as long as `~/.rezong` holds neither config nor state. */
+export const configPath = (home = homedir()): string => {
+  const given = envVar("CONFIG");
+  if (given !== undefined) return given;
+  const own = join(home, ".rezong", "config.json");
+  const inUse = existsSync(own) || existsSync(join(home, ".rezong", "state"));
+  return !inUse && existsSync(oldConfigPath(home)) ? oldConfigPath(home) : own;
+};
 
 export const underHome = (path: string, home: string): string => {
   const [first, ...rest] = path.split("/");
@@ -126,7 +136,9 @@ const readObject = async (path: string): Promise<Record<string, unknown>> => {
 };
 
 export const loadConfig = async (path = configPath(), home = homedir()): Promise<RezongConfig> => {
-  const config = readSettings(await readObject(path), home);
+  const raw = await readObject(path);
+  const config = readSettings(raw, home);
+  if (path === oldConfigPath(home) && typeof raw["stateDir"] !== "string") config.stateDir = join(home, ".dori", "state");
   config.stateDir = envVar("STATE_DIR") ?? config.stateDir;
   config.leadPane = envVar("LEAD_PANE") ?? config.leadPane;
   for (const name of ["stateDir", "sessionsDir", "defaultCwd"] as const) config[name] = underHome(config[name], home);

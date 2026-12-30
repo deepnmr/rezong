@@ -107,7 +107,8 @@ ignored; values of the wrong type fall back to that key's default.
 ## 4. Environment variables
 
 Each `REZONG_*` variable falls back to the same name with the `DORI_*` prefix (older
-installs exported those).
+installs exported those). An older install that only has `~/.dori/config.json` keeps working
+from that folder, state included, until `~/.rezong` holds a config file or a state folder.
 
 | variable | meaning |
 |---|---|

@@ -23,7 +23,9 @@ scratch against the herdr CLI and numaru session formats documented below.
 
 `~/.rezong/config.json`, overridden by `REZONG_CONFIG`. Every field optional; unknown fields are ignored
 (forward/backward compatibility). `REZONG_STATE_DIR` and `REZONG_LEAD_PANE` override the file. Each
-`REZONG_*` variable falls back to the same name with the `DORI_*` prefix.
+`REZONG_*` variable falls back to the same name with the `DORI_*` prefix. When `~/.dori/config.json` exists
+and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `stateDir` defaults to
+`~/.dori/state`.
 
 | key | default | meaning |
 |---|---|---|
