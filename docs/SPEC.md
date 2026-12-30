@@ -1,8 +1,8 @@
 # Rezong specification
 
 Rezong turns one coding-agent session (the lead) into an always-on messenger agent. The owner talks to one
-bot on Slack, Telegram or Discord. The lead hands each job to a lane: a numaru (`nmr`) session in its own
-herdr tab. Rezong tracks every lane in a registry and closes a lane only after its done signals read back
+bot on Slack, Telegram or Discord. The lead does small things itself and hands longer jobs to a lane: a numaru (`nmr`)
+session in its own herdr tab. Rezong tracks every lane in a registry and closes a lane only after its done signals read back
 live. This document is the complete behavioral contract; the code and tests follow it.
 
 This is an original implementation (MIT). It is feature-inspired by the dori concept but written from

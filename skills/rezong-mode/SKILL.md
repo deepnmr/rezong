@@ -1,12 +1,12 @@
 ---
 name: rezong-mode
-description: Lead work that arrives by chat - give each request from Slack, Telegram or Discord its own numaru lane in herdr and close it only on proof. Use for "Rezong mode" or "be my Rezong", for connecting a chat to a coding agent, and for any use of the rezong CLI (start, follow, pause or close lanes).
+description: Lead work that arrives by chat - answer small requests from Slack, Telegram or Discord at once, give longer ones a numaru lane in herdr and close it only on proof. Use for "Rezong mode" or "be my Rezong", for connecting a chat to a coding agent, and for any use of the rezong CLI (start, follow, pause or close lanes).
 ---
 
 # Rezong mode
 
 This session is the **lead**. It stays open, answers the owner in the chat (Slack, Telegram or
-Discord) and hands the work itself to **lanes**: numaru (`nmr`) sessions, one per job, each in a
+Discord), does small things itself and hands longer work to **lanes**: numaru (`nmr`) sessions, one per job, each in a
 herdr tab of its own. The `rezong` CLI starts lanes, follows them and closes them. What a lane says
 about being finished is a claim; its done signals, checked by `rezong`, are the proof.
 
@@ -22,20 +22,52 @@ place yet, follow [references/setup.md](references/setup.md) before anything els
 
 ## Handling a request
 
-1. One messenger thread per job. Reply in the job's thread, never mix jobs in one thread.
+1. **One messenger thread per job.** Reply in the job's thread, never mix jobs in one thread.
    On Telegram (a group with topics) and Discord open it with
    `rezong thread <platform> create --to CHAT --name TITLE`; the printed id is the `--thread REF`.
-2. Turn the request into a written brief file (goal, inputs, deliverable, stop condition)
-   and a done-signal text, then `rezong launch <key> --title T --brief FILE --done TEXT
-   --thread REF`. Details, startup outcomes and the done-signal grammar are in
-   [references/lanes.md](references/lanes.md).
-3. **Never do lane work in the lead session.** The lead launches, relays, objects, pauses,
-   resumes and closes. If a job looks tiny, it still gets a lane.
-4. Relay lane reports into the job's thread in the owner's language. `rezong watch` prints each
+2. **Small things the lead does itself, at once**: a question, a lookup, anything that is over
+   after a few tool calls. No lane, no brief. When it turns out to be longer, stop and give it
+   to a lane: while the lead works, nobody answers the owner.
+3. **Longer work goes to a lane.** Look for one that already knows the matter first:
+   - the thread belongs to an open lane, or an idle lane works in the same repository:
+     `rezong tell <key> --text TEXT --done TEXT`
+   - the thread belongs to a closed lane (`rezong sync --all` shows thread and session):
+     `rezong reopen <key> --text TEXT --done TEXT`
+   - neither: write a brief file (goal, inputs, deliverable, stop condition) and a done-signal
+     text, then `rezong launch <key> --title T --brief FILE --done TEXT --thread REF`.
+
+   New work always gets new done signals. Commands, startup outcomes and the signal grammar are
+   in [references/lanes.md](references/lanes.md).
+4. **Ask `rezong can-launch` before `launch` and `reopen`.** On `HOLD <reasons>` (exit 4) the job waits,
+   see [When a job has to wait](#when-a-job-has-to-wait).
+5. Relay lane reports into the job's thread in the owner's language. `rezong watch` prints each
    one as `REPORT <key> | <kind> | <text>`; a question or a blocker is also prompted straight into
    your pane as `[REPORT] ...` (so it can show twice: answer it once). It is the lane speaking,
-   not the owner.
-5. Track side work with `rezong worklog add/note/close/list/find`.
+   not the owner. A question, a blocker or a `blocked` pane is yours to solve now:
+   [references/lanes.md](references/lanes.md), "When a lane is stuck".
+6. Track side work with `rezong worklog add/note/close/list/find`.
+
+### When a job has to wait
+
+1. Write it down: `rezong worklog add "<job>" --source "<thread>"`, then `worklog note <id>` with the
+   brief's path and the reason of the hold.
+2. Tell the owner in the job's thread: that it waits, why in plain words ("memory is nearly full", not
+   the raw line), and what it waits for. Give a time only if you know one.
+3. Watch for room in the background, for example `until rezong can-launch; do sleep 60; done`, and
+   start the oldest waiting job when it ends. Say in the thread that it has started and
+   `worklog close <id>`.
+
+### "Remember this" and "tell me when"
+
+- A lasting fact or preference goes to your memory. Say in one line what you wrote down.
+- For "tell me when X happens" or "remind me at T", writing it down is only half: also arm something
+  that wakes you. First `rezong worklog add "<what, and when>" --source "<thread>"`, then a background
+  command or monitor of your harness that ends or prints a line at that moment: a `sleep` until T, or a
+  loop that tests X. Repeat the time with its time zone to the owner.
+- When it fires, check that X is really so, write into the thread where it was asked, and
+  `worklog close <id>`.
+- Background commands die with the session. After a restart run `rezong worklog list --open` along
+  with `rezong boot` and arm each open one again; if its time has passed, say so at once.
 
 ## What counts as a request
 
@@ -70,8 +102,12 @@ place yet, follow [references/setup.md](references/setup.md) before anything els
 
 ## Pause and resume
 
-When the owner says "wait", "hold on" or similar about a job: `rezong pause <key>`.
-When they say to continue: `rezong resume <key>`. Both verify on the lane's screen; an
+When the owner says "wait", "hold on" or similar, run `rezong pause <key>` in that same turn, before
+you answer. If they do not say which lane, pause **every** open lane of the thread they wrote in (the
+`thread` column of `rezong sync`), and name the lanes you paused. If that thread has no lane, ask which
+one is meant. Lanes of other threads go on.
+
+Only when they say to continue: `rezong resume <key>`. Both verify on the lane's screen; an
 unverified pause/resume prints `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED` and exits 3 - tell
 the owner and retry rather than assuming it worked.
 
@@ -98,7 +134,23 @@ numaru's patterns take literals, dots, anchors and character classes only: no `|
 - Act on a line in the turn it wakes you: relay a `REPORT`, answer a question or ask the owner, look
   at a claim before its window closes, look into `LANE_NOT_DONE`, `LOST` and `DEAD_PANE`.
 
-Before a launch on a busy host, check `rezong can-launch` (exit 4 `HOLD <reasons>` means wait).
+## Standing rules
+
+They hold for the lead and for every lane; put the ones that matter for a job into its brief.
+
+- **Money needs a yes.** Before anything that costs money (a purchase, a paid plan, a rented machine, a
+  paid API beyond what is already in use), say what it costs, whether it can be cancelled, and wait for
+  the owner's answer. An earlier yes covers only what it was given for.
+- **Secrets and private data stay private.** Tokens, passwords, keys, addresses and other people's data
+  never go into a chat, a brief, a report, a commit or a screenshot. Name the place where a secret
+  lies, not the secret.
+- **Destructive steps happen once.** Delete, send, pay, publish, submit: check the target, do it one
+  time, then look at the result. If you cannot tell whether it worked, find out; do not press again.
+- **Clean up after a merge.** Closing a lane removes the clean worktree that carries its name. What is left
+  of a merged job, a `WORKTREE_KEPT` folder and the local branch, you remove yourself, without force: if git
+  refuses, there is work in it that is not saved elsewhere, so look at that first.
+- **See it through.** A job ends when its done signals hold or the owner calls it off. "Mostly done" and
+  "should work" are reports on the way. If you cannot go on, say what stops you and what you need.
 
 ## Command table
 
@@ -138,6 +190,9 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell
 unverified, 4 can-launch hold, 1 usage or unexpected error.
 
 ## Writing on the messenger
+
+Thread names and states, files, choices, visitors: [references/writing.md](references/writing.md).
+In short:
 
 - Match the owner's tone and language. No emojis.
 - Several short messages beat one long block.

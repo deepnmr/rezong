@@ -142,6 +142,34 @@ not delivered: previous status kept, `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exi
 `freshness` leaves paused lanes alone, but prints `PAUSED_BUT_WORKING <key> pane=<pane>` once
 when one works on: look at the pane, then stop it there or `rezong resume` it.
 
+## When a lane is stuck
+
+**It asks, or reports a blocker** (`question`, `blocker`, `halted`). Answer yourself what the brief, the
+repository or the owner's earlier words settle: `rezong tell <key> --text "..."`. What only the owner can
+decide (money, taste, access, something that cannot be undone) goes to the job's thread at once, with the
+choices numbered and your recommendation. Pass the answer on with `tell`.
+
+**The pane is `blocked`** (`rezong sync`, column `agent_status`). The agent shows a question or a permission
+prompt and `tell` does not reach it, on purpose: the text would count as the answer. Read it with
+`herdr pane read <pane>`. If the brief covers it, answer in the pane (`herdr pane send-keys <pane> ...`),
+once, and read the screen again. If it does not, it is the owner's decision.
+
+**It reports a bug in something else** (a tool, another repository, rezong). Reproduce it before you agree
+or pass it on: run the command, see the failure. Then say what you saw. If it does not reproduce, tell the
+lane so, with your output.
+
+**The pane stopped** (`LOST`, `VANISHED`, `DEAD_PANE`, or a shell prompt where the agent was). Continue the same
+session, do not start the job anew:
+
+1. `herdr pane read <pane>` if the pane is still there: why did it stop? A full disk or a used-up quota
+   stops the next one too.
+2. `rezong checkpoints <key>`: what has already gone out and must not happen twice.
+3. An agent that hangs still counts as running, and `reopen` refuses. Close its pane first
+   (`herdr pane close <pane>`), but only when the screen has not changed for some minutes.
+4. `rezong reopen <key>`. Without `--text` the lane is told to compare its checkpoints with the real state
+   and go on; its done signals stay.
+5. Tell the owner in the thread if it cost time. Stopped twice for the same reason: solve the reason first.
+
 ## Done-signal grammar
 
 The `--done` text is signals joined by `" and "`; put quotes around an " and " that belongs

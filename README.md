@@ -6,8 +6,8 @@
 
 Send a job from your phone, get it back finished.
 
-Rezong is a coding agent you reach by chat (Slack, Telegram or Discord). Each request becomes a "lane":
-a [numaru](https://www.npmjs.com/package/numaru) (`nmr`) session working in its own
+Rezong is a coding agent you reach by chat (Slack, Telegram or Discord). Small questions it
+answers itself; a longer job becomes a "lane": a [numaru](https://www.npmjs.com/package/numaru) (`nmr`) session working in its own
 [herdr](https://herdr.dev) tab. When you open a lane you also say what will show that it is finished - a
 merged PR, a closed issue, a published version, a file or a command that succeeds. Rezong looks for exactly
 that before it closes the tab, so an agent saying "done" is not enough.
