@@ -329,11 +329,16 @@ API error string. Errors never show the bot token of a Telegram address.
   forwarded text with the origin's type (`user`, `hidden_user`, `chat`, `channel`) and id. A reply is
   preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1][ voice=<file id>] | <original>`,
   the original as a JSON string, or only the part the owner marked (`quote=1`); `reply=external` means
-  the original is in another chat (without a marked part its text is `"<unavailable>"`). The opening message of a forum topic does not count as an original.
+  the original is in another chat (without a marked part its text is `"<unavailable>"`). The
+  opening message of a forum topic does not count as an original.
 - `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?})`; a
   thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
   carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header
   `Authorization: Bot <token>`.
+- `typing.ts` (library, no command): `whileTyping(clock, signal, work)` calls `signal` at once and every
+  4 s until `work` ends, well or not; a failing signal is ignored. `signal` is `Telegram.typing(chatId,
+  topic?)` (`sendChatAction`) or `Discord.typing(channelId)` (`POST /channels/<id>/typing`), each one
+  try without retries.
 - CLI: `send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID] [--literal]`
   prints `SENT <id>`; an empty `--thread` counts as none. For Telegram REF is what `inbound` prints,
   `<chat>:<topic>` or `<chat>` (its chat wins over `--to`), or a bare `<topic>`; anything else is refused

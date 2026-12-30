@@ -54,11 +54,22 @@ export class Discord {
     await this.call("PUT", `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent("\u{1F440}")}/@me`);
   }
 
-  private call(method: "POST" | "PATCH" | "PUT", path: string, payload?: object): Promise<string> {
-    return request(this.http, this.clock, `${API}${path}`, {
+  /** Shows "typing" for about 10 s; use `whileTyping` to keep it up. One try only. */
+  async typing(channelId: string): Promise<void> {
+    await this.call("POST", `/channels/${channelId}/typing`, undefined, 1);
+  }
+
+  private call(
+    method: "POST" | "PATCH" | "PUT",
+    path: string,
+    payload?: object,
+    attempts?: number,
+  ): Promise<string> {
+    const init = {
       method,
       headers: { Authorization: `Bot ${this.token}`, "content-type": "application/json" },
       ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
-    });
+    };
+    return request(this.http, this.clock, `${API}${path}`, init, attempts);
   }
 }

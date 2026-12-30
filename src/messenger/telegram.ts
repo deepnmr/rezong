@@ -51,6 +51,12 @@ export class Telegram {
     await this.call("setMessageReaction", { chat_id: chatId, message_id: messageId, reaction });
   }
 
+  /** Shows "typing" for about 5 s; use `whileTyping` to keep it up. One try only. */
+  async typing(chatId: string, topic?: number): Promise<void> {
+    const thread = topic === undefined ? {} : { message_thread_id: topic };
+    await this.call("sendChatAction", { chat_id: chatId, action: "typing", ...thread }, 1);
+  }
+
   /** Opens a forum topic and returns the id that `send` takes as `topic`. */
   async createThread(chatId: string, name: string): Promise<number> {
     const topic = await this.call<{ message_thread_id?: number }>("createForumTopic", { chat_id: chatId, name });
@@ -80,12 +86,11 @@ export class Telegram {
     return { name: `${id}${ending}`, bytes };
   }
 
-  private async call<Result>(method: string, payload: object): Promise<Result> {
-    const body = await request(this.http, this.clock, `https://api.telegram.org/bot${this.token}/${method}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+  private async call<Result>(method: string, payload: object, attempts?: number): Promise<Result> {
+    const url = `https://api.telegram.org/bot${this.token}/${method}`;
+    const headers = { "content-type": "application/json" };
+    const init = { method: "POST", headers, body: JSON.stringify(payload) } as const;
+    const body = await request(this.http, this.clock, url, init, attempts);
     const json = JSON.parse(body) as { ok?: boolean; description?: string; result?: Result };
     if (json.ok !== true || json.result === undefined)
       throw new MessengerError(`telegram ${method}: ${json.description ?? "unknown error"}`);
