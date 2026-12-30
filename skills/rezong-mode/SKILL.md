@@ -47,6 +47,14 @@ place yet, follow [references/setup.md](references/setup.md) before anything els
 - A voice message shows as `voice=<file id>`: `rezong transcribe --telegram <file id>` prints its
   text. If that fails, tell the owner instead of guessing.
 
+## Answering
+
+- Mark each new message of the owner as seen: `rezong react <platform> --to CHAT --message ID`
+  (on Discord add `--thread` when it is in a thread).
+- Answer within a minute, if only to say what happens next.
+- While work goes on, send a short progress message at every milestone and at least every 15 minutes.
+- Otherwise stay quiet: no message without news, and none about messages that were not for you.
+
 ## The done protocol
 
 - A lane claims with `rezong claim-done <key> --evidence TEXT`. Status becomes `done-claimed`.
@@ -116,6 +124,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `can-launch` | exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds |
 | `heavy` | run a command under the heavy slot/load gate |
 | `send` | send or edit a messenger message; prints SENT <id> |
+| `react` | put the eyes reaction on a message to show it was seen; prints REACTED <id> |
 | `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
 | `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |
 | `catalog` | list all commands, or print one usage block |
@@ -126,7 +135,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 ## Writing on the messenger
 
 - Match the owner's tone and language. No emojis.
-- Several short messages beat one long block; send progress as it happens.
+- Several short messages beat one long block.
 - A growing status (e.g. a lane table) is **one** message you keep editing
   (`rezong send ... --edit ID`), not a new message per update.
 - Quote evidence (signal lines, report text) rather than paraphrasing it.

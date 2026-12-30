@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sendCommand, transcribeCommand, type MessengerDeps } from "../src/messenger/commands.ts";
+import { reactCommand, sendCommand, transcribeCommand, type MessengerDeps } from "../src/messenger/commands.ts";
 import type { ExecResult } from "../src/types.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
 
@@ -76,6 +76,48 @@ describe("send", () => {
     await expect(sendCommand(deps, ["irc", "--to", "C1", "--text", "x"])).rejects.toThrow('unknown platform "irc"');
     const bare = { ...deps, env: () => undefined };
     await expect(sendCommand(bare, ["discord", "--to", "C1", "--text", "x"])).rejects.toThrow("DISCORD_TOKEN is not set");
+    expect(http.requests).toEqual([]);
+  });
+});
+
+describe("react", () => {
+  test("puts the eyes on a message on each platform", async () => {
+    const telegram = setup(() => ({ body: { ok: true, result: true } }));
+    expect(await reactCommand(telegram.deps, ["telegram", "--to", "-100", "--message", "5"])).toBe(0);
+    expect(telegram.lines).toEqual(["REACTED 5"]);
+    expect(telegram.http.requests[0]?.url).toEndWith("/setMessageReaction");
+    expect(bodyOf(telegram.http)).toEqual({
+      chat_id: "-100",
+      message_id: 5,
+      reaction: [{ type: "emoji", emoji: "\u{1F440}" }],
+    });
+
+    const slack = setup(() => ({ body: { ok: true } }));
+    await reactCommand(slack.deps, ["slack", "--to", "C1", "--message", "1.2"]);
+    expect(slack.http.requests[0]?.url).toBe("https://slack.com/api/reactions.add");
+    expect(bodyOf(slack.http)).toEqual({ channel: "C1", timestamp: "1.2", name: "eyes" });
+
+    const discord = setup(() => ({ status: 204, body: "" }));
+    await reactCommand(discord.deps, ["discord", "--to", "C", "--thread", "T", "--message", "8"]);
+    expect(discord.http.requests).toEqual([
+      { url: "https://discord.com/api/v10/channels/T/messages/8/reactions/%F0%9F%91%80/@me", method: "PUT" },
+    ]);
+    expect(discord.lines).toEqual(["REACTED 8"]);
+  });
+
+  test("a Slack message that has the reaction already is fine, any other refusal is not", async () => {
+    const again = setup(() => ({ body: { ok: false, error: "already_reacted" } }));
+    expect(await reactCommand(again.deps, ["slack", "--to", "C1", "--message", "1.2"])).toBe(0);
+    const gone = setup(() => ({ body: { ok: false, error: "message_not_found" } }));
+    await expect(reactCommand(gone.deps, ["slack", "--to", "C1", "--message", "1.2"])).rejects.toThrow(
+      "message_not_found",
+    );
+    expect(gone.lines).toEqual([]);
+  });
+
+  test("needs a message", async () => {
+    const { deps, http } = setup(() => ({ body: {} }));
+    await expect(reactCommand(deps, ["slack", "--to", "C1"])).rejects.toThrow("--message is required");
     expect(http.requests).toEqual([]);
   });
 });

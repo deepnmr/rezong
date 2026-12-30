@@ -45,6 +45,12 @@ export class Telegram {
     return result.message_id;
   }
 
+  /** Puts the eyes reaction on a message. */
+  async react(chatId: string, messageId: number): Promise<void> {
+    const reaction = [{ type: "emoji", emoji: "\u{1F440}" }];
+    await this.call("setMessageReaction", { chat_id: chatId, message_id: messageId, reaction });
+  }
+
   /** Fetches a file by the `file_id` of a message. Bots get files up to 20 MB. */
   async file(fileId: string): Promise<{ name: string; bytes: Uint8Array }> {
     const file = await this.call<{ file_unique_id?: string; file_path?: string }>("getFile", { file_id: fileId });

@@ -14,7 +14,7 @@ import { Herdr } from "./herdr.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
-import { sendCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
+import { reactCommand, sendCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
 import { inboundLoop, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
@@ -79,6 +79,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   send: {
     usage: "send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID]",
     desc: "send or edit a messenger message; prints SENT <id>",
+  },
+  react: {
+    usage: "react <slack|telegram|discord> --to TARGET --message ID [--thread REF]",
+    desc: "put the eyes reaction on a message to show it was seen; prints REACTED <id>",
   },
   inbound: {
     usage: "inbound telegram [--loop]",
@@ -451,6 +455,9 @@ const main = async (argv: string[]): Promise<number> => {
 
     case "send":
       return await sendCommand(messengerDeps, rest);
+
+    case "react":
+      return await reactCommand(messengerDeps, rest);
 
     case "inbound": {
       const platform = needPos(cmd, rest, 0, "platform");

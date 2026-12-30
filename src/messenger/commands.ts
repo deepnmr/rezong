@@ -1,4 +1,4 @@
-// The messenger commands of the CLI (`send`, `transcribe`). HTTP, clock, runner, environment and
+// The messenger commands of the CLI (`send`, `react`, `transcribe`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
 import { mkdir, writeFile } from "node:fs/promises";
@@ -88,6 +88,24 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
     throw new UsageError(`send: unknown platform "${platform}"\n${deps.usage}`);
   }
   deps.print(`SENT ${id}`);
+  return 0;
+};
+
+/** `react <platform> --to TARGET --message ID [--thread REF]`: the "seen" mark on a new message. */
+export const reactCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
+  const platform = required(deps, args[0], "react: <platform>");
+  const { values } = parseCommand({
+    args: args.slice(1),
+    options: { to: { type: "string" }, message: { type: "string" }, thread: { type: "string" } },
+    allowPositionals: true,
+  });
+  const to = required(deps, values.to, "react: --to");
+  const message = required(deps, values.message, "react: --message");
+  if (platform === "slack") await slackOf(deps, "react").react(to, message);
+  else if (platform === "telegram") await telegramOf(deps, "react").react(to, numeric("react: --message", message));
+  else if (platform === "discord") await discordOf(deps, "react").react(values.thread || to, message);
+  else throw new UsageError(`react: unknown platform "${platform}"\n${deps.usage}`);
+  deps.print(`REACTED ${message}`);
   return 0;
 };
 
