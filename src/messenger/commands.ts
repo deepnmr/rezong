@@ -1,0 +1,99 @@
+// The messenger commands of the CLI (`send`, `transcribe`). HTTP, clock, runner, environment and
+// output come in as arguments, so the whole path from argv to request is tested without a process.
+
+import { parseArgs } from "node:util";
+
+import { fill } from "../config.ts";
+import type { Clock, Http, Runner } from "../types.ts";
+import { UsageError } from "../usage.ts";
+import { Discord } from "./discord.ts";
+import { Slack } from "./slack.ts";
+import { Telegram, telegramTarget } from "./telegram.ts";
+
+export type MessengerDeps = {
+  http: Http;
+  clock: Clock;
+  run: Runner;
+  /** Reads a `REZONG_*` variable by its name without the prefix. */
+  env: (name: string) => string | undefined;
+  print: (line: string) => void;
+  /** The usage line of the running command, for error messages. */
+  usage: string;
+};
+
+const required = (deps: MessengerDeps, value: string | undefined, what: string): string => {
+  if (value === undefined || value === "") throw new UsageError(`${what} is required\n${deps.usage}`);
+  return value;
+};
+
+const numeric = (what: string, raw: string): number => {
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new UsageError(`${what} must be numeric, got "${raw}"`);
+  return value;
+};
+
+const tokenOf = (deps: MessengerDeps, cmd: string, name: string): string => {
+  const value = deps.env(name);
+  if (value === undefined || value === "") throw new UsageError(`${cmd}: REZONG_${name} is not set`);
+  return value;
+};
+
+const slackOf = (deps: MessengerDeps, cmd: string): Slack =>
+  new Slack(deps.http, deps.clock, tokenOf(deps, cmd, "SLACK_TOKEN"), deps.env("SLACK_COOKIE"));
+const telegramOf = (deps: MessengerDeps, cmd: string): Telegram =>
+  new Telegram(deps.http, deps.clock, tokenOf(deps, cmd, "TELEGRAM_TOKEN"));
+const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
+  new Discord(deps.http, deps.clock, tokenOf(deps, cmd, "DISCORD_TOKEN"));
+
+/** `send <platform> --to TARGET --text T [--thread REF] [--edit ID]` */
+export const sendCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
+  const platform = required(deps, args[0], "send: <platform>");
+  const { values } = parseArgs({
+    args: args.slice(1),
+    options: {
+      to: { type: "string" },
+      text: { type: "string" },
+      thread: { type: "string" },
+      edit: { type: "string" },
+    },
+    allowPositionals: true,
+  });
+  const to = required(deps, values.to, "send: --to");
+  const text = required(deps, values.text, "send: --text");
+  const { edit } = values;
+  // A hook fills in an empty thread for a lane that has none.
+  const thread = values.thread || undefined;
+  let id: string | number;
+  if (platform === "slack") {
+    id = await slackOf(deps, "send").send(to, text, {
+      ...(thread !== undefined ? { thread } : {}),
+      ...(edit !== undefined ? { edit } : {}),
+    });
+  } else if (platform === "telegram") {
+    const { chat, topic } = telegramTarget(to, thread);
+    id = await telegramOf(deps, "send").send(chat, text, {
+      ...(topic !== undefined ? { topic } : {}),
+      ...(edit !== undefined ? { edit: numeric("send: --edit", edit) } : {}),
+    });
+  } else if (platform === "discord") {
+    id = await discordOf(deps, "send").send(to, text, edit !== undefined ? { edit } : {});
+  } else {
+    throw new UsageError(`send: unknown platform "${platform}"\n${deps.usage}`);
+  }
+  deps.print(`SENT ${id}`);
+  return 0;
+};
+
+/** `transcribe <file>`: the hook's stdout is the text. */
+export const transcribeCommand = async (
+  deps: MessengerDeps,
+  args: readonly string[],
+  hook: readonly string[] | undefined,
+): Promise<number> => {
+  const file = required(deps, args[0], "transcribe: <file>");
+  if (hook === undefined) throw new UsageError("transcribe: hooks.transcribe is not configured");
+  const result = await deps.run(fill(hook, { file }));
+  if (result.code !== 0) throw new Error(`transcribe failed: ${result.err.trim() || `exit ${result.code}`}`);
+  deps.print(result.out.replace(/\n$/, ""));
+  return 0;
+};

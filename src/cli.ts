@@ -7,25 +7,23 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { configPath, envVar, fill, loadConfig } from "./config.ts";
+import { configPath, envVar, loadConfig } from "./config.ts";
 import { claimDone, closeLane, objectDone, watchLoop, type FlowDeps } from "./flow.ts";
 import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
 import { Herdr } from "./herdr.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
-import { Discord } from "./messenger/discord.ts";
-import { Slack } from "./messenger/slack.ts";
-import { inboundLoop, Telegram, telegramTarget, type TgGate } from "./messenger/telegram.ts";
+import { sendCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
+import { inboundLoop, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
 import { reportLane } from "./relay.ts";
 import { fetchHttp, realClock, spawnRunner } from "./types.ts";
+import { UsageError } from "./usage.ts";
 import { Worklog } from "./worklog.ts";
-
-class UsageError extends Error {}
 
 /** One-line usage and description per command; `catalog` renders this table. */
 const USAGE: Record<string, { usage: string; desc: string }> = {
@@ -188,6 +186,15 @@ const main = async (argv: string[]): Promise<number> => {
   const monitorDeps: MonitorDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
   const heavyDeps: HeavyDeps = { config, clock, host };
   const opsDeps: OpsDeps = { config, herdr, registry, journal, clock, configPath: resolve(configPath()) };
+
+  const messengerDeps: MessengerDeps = {
+    http: fetchHttp,
+    clock,
+    run: spawnRunner,
+    env: envVar,
+    print: (line) => console.log(line),
+    usage: usageOf(cmd),
+  };
 
   const loopMinutes = async (loop: string | undefined, tick: () => Promise<string[]>): Promise<void> => {
     if (loop === undefined) {
@@ -456,56 +463,8 @@ const main = async (argv: string[]): Promise<number> => {
       return await runHeavy({ ...heavyDeps, spawn }, label, command);
     }
 
-    case "send": {
-      const platform = needPos(cmd, rest, 0, "platform");
-      const { values } = parseArgs({
-        args: rest.slice(1),
-        options: {
-          to: { type: "string" },
-          text: { type: "string" },
-          thread: { type: "string" },
-          edit: { type: "string" },
-        },
-        allowPositionals: true,
-      });
-      const to = need(cmd, values.to, "to");
-      const text = need(cmd, values.text, "text");
-      const thread = values.thread || undefined;
-      const token = (name: string): string => {
-        const value = envVar(name);
-        if (value === undefined || value === "")
-          throw new UsageError(`send: REZONG_${name} is not set`);
-        return value;
-      };
-      if (platform === "slack") {
-        const slack = new Slack(fetchHttp, clock, token("SLACK_TOKEN"), envVar("SLACK_COOKIE"));
-        const id = await slack.send(to, text, {
-          ...(thread !== undefined ? { thread } : {}),
-          ...(values.edit !== undefined ? { edit: values.edit } : {}),
-        });
-        console.log(`SENT ${id}`);
-        return 0;
-      }
-      if (platform === "telegram") {
-        const telegram = new Telegram(fetchHttp, clock, token("TELEGRAM_TOKEN"));
-        const { chat, topic } = telegramTarget(to, thread);
-        const id = await telegram.send(chat, text, {
-          ...(topic !== undefined ? { topic } : {}),
-          ...(values.edit !== undefined ? { edit: numeric(cmd, "edit", values.edit) } : {}),
-        });
-        console.log(`SENT ${id}`);
-        return 0;
-      }
-      if (platform === "discord") {
-        const discord = new Discord(fetchHttp, clock, token("DISCORD_TOKEN"));
-        const id = await discord.send(to, text, {
-          ...(values.edit !== undefined ? { edit: values.edit } : {}),
-        });
-        console.log(`SENT ${id}`);
-        return 0;
-      }
-      throw new UsageError(`send: unknown platform "${platform}"\n${usageOf(cmd)}`);
-    }
+    case "send":
+      return await sendCommand(messengerDeps, rest);
 
     case "inbound": {
       const platform = needPos(cmd, rest, 0, "platform");
@@ -541,18 +500,8 @@ const main = async (argv: string[]): Promise<number> => {
       return 0;
     }
 
-    case "transcribe": {
-      const file = needPos(cmd, rest, 0, "file");
-      const template = config.hooks.transcribe;
-      if (template === undefined) throw new UsageError("transcribe: hooks.transcribe is not configured");
-      const result = await spawnRunner(fill(template, { file }));
-      if (result.code !== 0) {
-        console.error(`ERROR transcribe failed: ${result.err.trim() || `exit ${result.code}`}`);
-        return 1;
-      }
-      process.stdout.write(result.out);
-      return 0;
-    }
+    case "transcribe":
+      return await transcribeCommand(messengerDeps, rest, config.hooks.transcribe);
 
     default:
       throw new UsageError(`unknown command "${cmd}"`);
