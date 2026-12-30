@@ -6,7 +6,7 @@ import { watchLoop, watchPass, type FlowDeps } from "../src/flow.ts";
 import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
 import { Registry, type Lane } from "../src/registry.ts";
-import { announceReports, reportLane } from "../src/relay.ts";
+import { announceReports, redact, reportLane } from "../src/relay.ts";
 import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
@@ -137,4 +137,31 @@ test("reports that cannot be kept fail the watch tick, but the claims are still 
   const printed: string[] = [];
   await expect(watchPass(deps, (line) => printed.push(line))).rejects.toThrow();
   expect(printed[1]).toStartWith("LANE_DONE_CLAIMED alpha ");
+});
+
+describe("redact", () => {
+  const hide = (text: string): string => redact(text, { home: "/srv/people/ana", ids: ["pane-0001", "w:p1", "", "7"] });
+
+  test("home, home-relative and other local paths become [path]", () => {
+    expect(hide("log in /srv/people/ana/x/run.log, done")).toBe("log in [path], done");
+    expect(hide("home is /srv/people/ana.")).toBe("home is [path].");
+    expect(hide("see ~/project/a.ts and $HOME/b")).toBe("see [path] and [path]");
+    expect(hide("/Users/bo/a.ts:12:3 (/tmp/out.txt) `/home/li/b`")).toBe("[path] ([path]) `[path]`");
+    expect(hide("open file:///home/li/a.html or C:\\Users\\li\\a.txt")).toBe("open [path] or [path]");
+    expect(hide("cwd=/var/lib/x 에 저장")).toBe("cwd=[path] 에 저장");
+  });
+
+  test("pane and tab ids become [pane]", () => {
+    expect(hide("asked pane-0001 and w:p1, then w6:p12 in w6:t3")).toBe("asked [pane] and [pane], then [pane] in [pane]");
+  });
+
+  test("web addresses, repository names, relative paths and plain words stay", () => {
+    for (const text of [
+      "https://github.com/acme/site/pull/42",
+      "https://acme.test/home/li/page",
+      "merged acme/site#42, src/a.ts and/or docs",
+      "7 of 9 with:python pane-00012 /goal pause",
+    ])
+      expect(hide(text)).toBe(text);
+  });
 });

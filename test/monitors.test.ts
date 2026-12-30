@@ -241,6 +241,19 @@ describe("freshness", () => {
     }
   });
 
+  test("local paths and pane ids do not leave with the post", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), {
+      hooks: { threadReply: ["sh", "-c", "{text}"] },
+      leadPane: "lead-pane",
+    });
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    await deps.journal.report("alpha", "milestone", "w:p1 told lead-pane: /home/li/a.log", T0);
+    clock.advance(21 * MIN);
+    await freshnessTick(deps);
+    expect(world.calls).toContainEqual(["sh", "-c", "[pane] told [pane]: [path]"]);
+  });
+
   test("a lane that stays at work still gets its last report posted, without a nudge", async () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },

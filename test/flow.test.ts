@@ -235,6 +235,15 @@ describe("closeLane", () => {
     expect(world.calls).toContainEqual(["notify", "beta"]);
   });
 
+  test("the threadDone hook gets the evidence without local paths and pane ids", async () => {
+    deps.config = { ...state.config, hooks: { threadDone: ["notify", "{text}"] } };
+    world.commands["true"] = 0;
+    await registry.write(lane("alpha"));
+    await claimDone(deps, "alpha", "report at /home/li/out.pdf from w:p1");
+    expect((await closeLane(deps, "alpha")).code).toBe(0);
+    expect(world.calls).toContainEqual(["notify", "report at [path] from [pane]"]);
+  });
+
   test("a failing signal: SIGNAL FAIL, not-done, code 2, tab stays open", async () => {
     world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "pi" });
     await registry.write(lane("alpha", { done: "cmd bun test" }));

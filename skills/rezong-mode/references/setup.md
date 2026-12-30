@@ -95,6 +95,8 @@ Key by key (defaults in parentheses):
   `INBOUND` line as it stands, `<chat>:<topic>` or `<chat>`: `send telegram` takes both, answers in
   the chat the ref names, and treats an empty thread as none. For a private chat `--to` must be that
   chat's id. `freshness` posts only when the hook and the lane's thread are both set.
+  Local paths and pane ids in `{text}` arrive as `[path]` and `[pane]`; `rezong send` itself sends
+  your text as it is.
 
 A ready-made example is at [config.example.json](config.example.json). Unknown fields are
 ignored; values of the wrong type fall back to that key's default.

@@ -116,6 +116,10 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   recorded. `watch` prints every report it has not printed before as `REPORT <key> | <kind> | <text>`,
   one line each. The number printed per lane is kept in `<stateDir>/watch-reports.json`, written after
   printing (a crash repeats a line, never loses one). Lanes closed before any watch saw them are skipped.
+- `redact(text, {home, ids})` (`src/relay.ts`) runs over the `{text}` of `hooks.threadReply` and
+  `hooks.threadDone`: the home folder and absolute local paths (`/home/...`, `/tmp/...`, `~/...`,
+  `file://...`, `C:\...`) become `[path]`, herdr pane and tab ids `[pane]`. Web addresses, repository names
+  and relative paths stay. The files under `stateDir` and the lines for the lead keep the full text.
 - Checkpoints: `<stateDir>/lanes/<key>.checkpoints.jsonl`, lines
   `{at, step, result, evidence: string[], remoteEffects: string[]}`. `checkpoint(...)` is idempotent:
   a line whose `step` already exists is accepted silently when `result` and `evidence` are identical and
@@ -211,7 +215,7 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   and so is a closed lane (`OBJECT_REFUSED <key> closed`, exit 1).
 - `close <key> [--note TEXT]`: refuses a closed lane (`CLOSE_REFUSED <key> closed`, exit 1), else re-verifies
   every done signal live. All ok -> run `hooks.threadDone` (if set, with `{thread}`, `{key}`, `{text}` =
-  evidence, at most 60 s; left out when it uses `{thread}` and the lane has none; a failure prints
+  redacted evidence, at most 60 s; left out when it uses `{thread}` and the lane has none; a failure prints
   `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close), `tabClose` (an adopted lane:
   `paneClose` of its own pane only, since its tab may hold others), status `closed`, print
   `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
@@ -271,7 +275,7 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
   - the last report is older than postAfterMin and newer than lastPostedReportAt, whether or not the
     agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the
-    report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
+    redacted report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
     `POST_FAIL <key> <reason>`, records nothing and is tried again on the next tick.
   - quiet > postAfterMin and no report at all: print `NO-REPORT <key>`, once per postAfterMin.
   - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,

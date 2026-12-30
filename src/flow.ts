@@ -4,7 +4,7 @@ import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
 import { runTicks } from "./loop.ts";
 import { Registry, withStatus, type Lane } from "./registry.ts";
-import { announceReports } from "./relay.ts";
+import { announceReports, redact } from "./relay.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
 import { laneWorktrees, removeWorktree, type Worktree } from "./worktrees.ts";
@@ -222,7 +222,8 @@ const userOf = async (deps: FlowDeps, lane: Lane, tree: Worktree): Promise<strin
 const runThreadDone = async (deps: FlowDeps, lane: Lane, text: string): Promise<string | undefined> => {
   const hook = deps.config.hooks.threadDone;
   if (!hook || (!lane.thread && hook.some((argument) => argument.includes("{thread}")))) return undefined;
-  const argv = fill(hook, { thread: lane.thread ?? "", key: lane.key, text });
+  const ids = [lane.pane, lane.tab, deps.config.leadPane];
+  const argv = fill(hook, { thread: lane.thread ?? "", key: lane.key, text: redact(text, { ids }) });
   const { code, out, err } = await deps.run(argv, { timeoutMs: HOOK_TIMEOUT_MS });
   if (code === 0) return undefined;
   const said = (err.trim() || out.trim()).replace(/\s+/g, " ").slice(-300);
