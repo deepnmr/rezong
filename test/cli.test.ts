@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -126,6 +126,22 @@ test("launch --dry-run prints the assembled brief and argv without touching herd
   // Dry-run stops before tabCreate: the brief is assembled but no lane is registered.
   expect(existsSync(join(dir, "state", "lanes", "lane1.brief.md"))).toBe(true);
   expect(existsSync(join(dir, "state", "lanes", "lane1.json"))).toBe(false);
+});
+
+test("object-done keeps every --reason", async () => {
+  env["PATH"] = join(dir, "no-programs"); // no herdr: the delivery fails, the objection stands
+  const file = join(dir, "state", "lanes", "k1.json");
+  mkdirSync(join(dir, "state", "lanes"), { recursive: true });
+  const at = new Date().toISOString();
+  writeFileSync(
+    file,
+    JSON.stringify({ key: "k1", pane: "w:p1", status: "done-claimed", claim: { at, evidence: "e" }, history: [] }),
+  );
+  const { out, code } = await run("object-done", "k1", "--reason", "tests are red", "--reason", "no changelog");
+  expect(code).toBe(0);
+  expect(out).toContain("OBJECTED k1 delivery=failed");
+  const lane = JSON.parse(readFileSync(file, "utf8")) as { objection: { reason: string } };
+  expect(lane.objection.reason).toBe("tests are red; no changelog");
 });
 
 test("an unknown command exits 1 with usage on stderr", async () => {

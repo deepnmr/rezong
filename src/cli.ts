@@ -40,7 +40,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "claim a lane done (key defaults to the lane owning HERDR_PANE_ID)",
   },
   "object-done": {
-    usage: "object-done <key> --reason TEXT",
+    usage: "object-done <key> --reason TEXT [--reason TEXT ...]",
     desc: "object to a done claim within the close window and send the lane back to work",
   },
   close: {
@@ -247,11 +247,11 @@ const main = async (argv: string[]): Promise<number> => {
     case "object-done": {
       const { values, positionals } = parseArgs({
         args: rest,
-        options: { reason: { type: "string" } },
+        options: { reason: { type: "string", multiple: true } },
         allowPositionals: true,
       });
       const key = needPos(cmd, positionals, 0, "key");
-      const result = await objectDone(flowDeps, key, need(cmd, values.reason, "reason"));
+      const result = await objectDone(flowDeps, key, need(cmd, values.reason?.filter(Boolean).join("; "), "reason"));
       return emit(result);
     }
 

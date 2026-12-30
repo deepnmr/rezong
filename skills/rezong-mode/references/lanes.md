@@ -73,22 +73,27 @@ an already-running agent pane as a lane (status `working`) without starting anyt
 
 ## Done: claim, object, close, watch
 
+Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`. On
+`unconfirmed` look at the pane before you send it again; on `failed` the lane does not know yet.
+
 - `rezong claim-done [<key>] --evidence TEXT` -> status `done-claimed`, prints
-  `CLAIMED <key> <at>`. Without `<key>`, the lane owning the caller's `HERDR_PANE_ID` is
+  `CLAIMED <key> <at> closes=<time>`. Without `<key>`, the lane owning the caller's `HERDR_PANE_ID` is
   used. A second claim replaces the first unless the lane is closed. Evidence must point at
   something checkable, not "done".
-- `rezong object-done <key> --reason TEXT` -> within `closeAfterMin` of the claim: records
+- `rezong object-done <key> --reason TEXT [--reason TEXT ...]` -> within `closeAfterMin` of the claim: records
   the objection, status back to `working`, claim cleared, lane prompted with the reason.
-  After the window: refused, exit 2.
-- `rezong close <key> [--note TEXT]` -> re-verifies every signal live. All ok: runs
-  `hooks.threadDone` if set, closes the tab, status `closed`, prints `SIGNAL OK <signal> ->
+  After the window: refused, exit 2. A closed lane: refused, exit 1.
+- `rezong close <key> [--note TEXT]` -> refuses a closed lane (exit 1), else re-verifies
+  every signal live. All ok: runs `hooks.threadDone` if set (`HOOK_FAIL` when it fails: post
+  the result yourself), closes the tab, status `closed`, prints `SIGNAL OK <signal> ->
   <detail>` lines then `CLOSED <key> <json summary>` (exit 0). Any failure: prints
   `SIGNAL FAIL ...`, status `not-done`, exit 2. A lane with no live pane still verifies
   and closes.
-- `rezong watch` loops every 30 s: prints `LANE_DONE_CLAIMED <key>` once per new claim;
+- `rezong watch` loops every 30 s: prints
+  `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence="..."` once per new claim;
   for each claim older than `closeAfterMin`, verifies - ok -> close and `LANE_CLOSED <key>`,
   fail -> status `not-done`, lane prompted with the failing signals,
-  `LANE_NOT_DONE <key> <signal>`.
+  `LANE_NOT_DONE <key> <signal> delivery=<outcome>`.
 
 ## Pause and resume
 

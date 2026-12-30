@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { freemem, loadavg, totalmem } from "node:os";
 
 import { fill, type RezongConfig } from "./config.ts";
+import { deliver } from "./delivery.ts";
 import type { Herdr, Pane } from "./herdr.ts";
 import type { Journal } from "./journal.ts";
 import { type Lane, Registry } from "./registry.ts";
@@ -23,7 +24,6 @@ export type MonitorDeps = {
 
 const MINUTE = 60_000;
 const LOST_NOTE = "LOST";
-const PROMPT_TIMEOUT_MS = 15_000;
 
 const skippedByConfig = (config: RezongConfig, pane: Pane): boolean =>
   config.ignorePanes.includes(pane.paneId) ||
@@ -80,12 +80,11 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
       const text =
         `Reminder: you are the ${lane.key} lane. ` +
         `Report with: rezong report ${lane.key} --kind milestone --text "..."`;
-      try {
-        await herdr.prompt(lane.pane, text, PROMPT_TIMEOUT_MS);
+      const delivery = await deliver(herdr, lane.pane, text);
+      lines.push(...delivery.lines);
+      if (delivery.outcome !== "failed") {
         marks.lastNudgeAt = now;
-        lines.push(`NUDGED ${lane.key}`);
-      } catch (error) {
-        lines.push(`PROMPT_FAIL ${lane.pane} ${error instanceof Error ? error.message : String(error)}`);
+        lines.push(`NUDGED ${lane.key} delivery=${delivery.outcome}`);
       }
     }
 

@@ -70,7 +70,7 @@ describe("freshness", () => {
     await deps.registry.write(makeLane());
 
     clock.advance(16 * MIN);
-    expect(await freshnessTick(deps)).toEqual(["NUDGED alpha"]);
+    expect(await freshnessTick(deps)).toEqual(["NUDGED alpha delivery=delivered"]);
     const prompt = world.prompts[0];
     expect(prompt?.pane).toBe("w:p1");
     expect(prompt?.text).toContain("you are the alpha lane");
@@ -92,8 +92,18 @@ describe("freshness", () => {
     await clock.sleep(16 * MIN);
     const lines = await freshnessTick(deps);
     expect(lines[0]).toStartWith("PROMPT_FAIL w:p1 ");
-    expect(lines[1]).toBe("NUDGED beta");
+    expect(lines[1]).toBe("NUDGED beta delivery=delivered");
     expect((await deps.registry.read("alpha"))?.lastNudgeAt).toBeUndefined();
+  });
+
+  test("a nudge nobody confirmed says so, and counts as sent", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    world.waitStates["w:p1"] = "timeout";
+    await deps.registry.write(makeLane());
+    clock.advance(16 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["NUDGED alpha delivery=unconfirmed"]);
+    expect((await deps.registry.read("alpha"))?.lastNudgeAt).toBe(clock.now());
   });
 
   test("a claim made while the nudge is being delivered is kept", async () => {

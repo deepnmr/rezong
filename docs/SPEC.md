@@ -188,14 +188,22 @@ pane as a lane (status working, tab from the agent list when known) without star
 
 ## Flow (`src/flow.ts`)
 
+Every text sent to a lane has an outcome (`src/delivery.ts`), printed as `delivery=<outcome>` at the end of the
+line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent state before the timeout) or
+`failed` (not sent; a `PROMPT_FAIL <pane> <error>` line says why). A failed delivery never undoes the change.
+
 - `claim-done [<key>] --evidence TEXT`: sets `claim` and status `done-claimed`, prints
-  `CLAIMED <key> <at>`. Without `<key>`, the lane whose `pane` equals the caller's `HERDR_PANE_ID` is used.
+  `CLAIMED <key> <at> closes=<time>`, where the time is `closeAfterMin` after this claim. A claim made from another
+  pane than the lane's is also sent to the lane. Without `<key>`, the lane whose `pane` equals the caller's `HERDR_PANE_ID` is used.
   A second claim replaces the first only if the lane is not closed.
-- `object-done <key> --reason TEXT`: within `closeAfterMin` of the claim, records the objection, sets
-  status back to `working`, clears the claim, and prompts the lane pane with the reason. After the window
-  it is refused (exit 2).
-- `close <key> [--note TEXT]`: re-verifies every done signal live. All ok -> run `hooks.threadDone`
-  (if set, with `{thread}`, `{key}`, `{text}` = evidence), `tabClose`, status `closed`, print
+- `object-done <key> --reason TEXT [--reason TEXT ...]`: within `closeAfterMin` of the claim, records the
+  objection (several reasons joined by `; `), sets status back to `working`, clears the claim, prompts the lane
+  pane with the reason and prints `OBJECTED <key> delivery=<outcome>`. After the window it is refused (exit 2),
+  and so is a closed lane (`OBJECT_REFUSED <key> closed`, exit 1).
+- `close <key> [--note TEXT]`: refuses a closed lane (`CLOSE_REFUSED <key> closed`, exit 1), else re-verifies
+  every done signal live. All ok -> run `hooks.threadDone` (if set, with `{thread}`, `{key}`, `{text}` =
+  evidence, at most 60 s; left out when it uses `{thread}` and the lane has none; a failure prints
+  `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close), `tabClose`, status `closed`, print
   `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
   `SIGNAL FAIL ...`, set status `not-done`, exit 2. A lane with no live pane still verifies and closes.
   The status is written `closed` before the hook and the tab. When the lane's status or claim changed while
@@ -203,8 +211,8 @@ pane as a lane (status working, tab from the agent list when known) without star
   `CLOSE_SKIPPED <key> ...`, exit 2, nothing sent to the lane.
 - `watch`: loop every 30 s (fake clock in tests): for each `done-claimed` lane older than
   `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
-  prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal>`. Also prints
-  `LANE_DONE_CLAIMED <key>` once when a new claim appears.
+  prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal> delivery=<outcome>`. Also prints
+  `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence=<JSON string>` once when a new claim appears.
 
 ## Pause (`src/pause.ts`)
 
@@ -222,7 +230,7 @@ then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `p
   `not-done`, skip panes in `ignorePanes`/foreign `workspaces`; a pane whose agent is `working` counts
   as activity. Otherwise, with quiet = now - max(lastActivityAt, last report time):
   - quiet > nudgeAfterMin and > nudgeAfterMin since lastNudgeAt: prompt the lane
-    ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key>`, record.
+    ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`, record (also when unconfirmed).
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
   - quiet > postAfterMin and a report exists newer than lastPostedReportAt: run `hooks.threadReply`
     with the report text, print `POSTED <key>`; without any report print `NO-REPORT <key>` once per
@@ -275,7 +283,7 @@ then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `p
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
 `INBOUND`, `[REPORT]`, `PAUSED`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 

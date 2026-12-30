@@ -1,4 +1,5 @@
 import { fill, type RezongConfig } from "./config.ts";
+import { deliver } from "./delivery.ts";
 import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
 import { Registry, withStatus, type Lane } from "./registry.ts";
@@ -18,17 +19,7 @@ export type FlowDeps = {
 
 export type FlowResult = { lines: string[]; code: 0 | 1 | 2 };
 
-const PROMPT_TIMEOUT_MS = 15_000;
-
-// A vanished pane must never kill the watch loop: delivery failures become lines, not exceptions.
-const promptSafely = async (deps: FlowDeps, pane: string, text: string): Promise<string[]> => {
-  try {
-    await deps.herdr.prompt(pane, text, PROMPT_TIMEOUT_MS);
-    return [];
-  } catch (error) {
-    return [`PROMPT_FAIL ${pane} ${error instanceof Error ? error.message : String(error)}`];
-  }
-};
+const HOOK_TIMEOUT_MS = 60_000;
 
 const minutesMs = (minutes: number): number => minutes * 60_000;
 
@@ -58,7 +49,16 @@ export const claimDone = async (
       : { ...withStatus(fresh, "done-claimed", undefined, at), claim: { at, evidence }, claimAnnounced: false },
   );
   if (!claimed) return { lines: [`CLAIM_REFUSED ${lane.key} closed`], code: 1 };
-  return { lines: [`CLAIMED ${lane.key} ${at}`], code: 0 };
+  const closes = iso(deps.clock.now() + minutesMs(deps.config.closeAfterMin));
+  const line = `CLAIMED ${lane.key} ${at} closes=${closes}`;
+  // The lane reads its own claim on its own screen; only a claim made elsewhere has to be sent to it.
+  if (callerPane === undefined || callerPane === claimed.pane) return { lines: [line], code: 0 };
+  const delivery = await deliver(
+    deps.herdr,
+    claimed.pane,
+    `Your job was claimed done for you. Rest: this lane closes at ${closes} if every done signal holds then.`,
+  );
+  return { lines: [`${line} delivery=${delivery.outcome}`, ...delivery.lines], code: 0 };
 };
 
 /** Objects to a done claim within the close window; clears the claim and sends the lane back to work. */
@@ -66,7 +66,10 @@ export const objectDone = async (deps: FlowDeps, key: string, reason: string): P
   const lane = await deps.registry.read(key);
   if (!lane) return { lines: [`OBJECT_REFUSED ${key} unknown lane`], code: 1 };
   const now = deps.clock.now();
+  let wasClosed = false;
   const objected = await deps.registry.update(key, (fresh) => {
+    wasClosed = fresh.status === "closed";
+    if (wasClosed) return null;
     const { claim, ...rest } = fresh;
     const claimAt = claim ? Date.parse(claim.at) : Number.NaN;
     // Written so that a missing or unreadable claim time (NaN) counts as too late.
@@ -77,13 +80,14 @@ export const objectDone = async (deps: FlowDeps, key: string, reason: string): P
       claimAnnounced: false,
     };
   });
+  if (wasClosed) return { lines: [`OBJECT_REFUSED ${key} closed`], code: 1 };
   if (!objected) return { lines: [`OBJECT_TOO_LATE ${key}`], code: 2 };
-  const delivery = await promptSafely(
-    deps,
+  const delivery = await deliver(
+    deps.herdr,
     lane.pane,
     `Done objection: ${reason}. Keep working and claim again with evidence.`,
   );
-  return { lines: [`OBJECTED ${key}`, ...delivery], code: 0 };
+  return { lines: [`OBJECTED ${key} delivery=${delivery.outcome}`, ...delivery.lines], code: 0 };
 };
 
 type CloseResult = FlowResult & {
@@ -104,6 +108,8 @@ export const closeLane = async (
 ): Promise<CloseResult> => {
   const lane = await deps.registry.read(key);
   if (!lane) return { lines: [`CLOSE_REFUSED ${key} unknown lane`], code: 1, outcome: "refused", results: [] };
+  if (lane.status === "closed")
+    return { lines: [`CLOSE_REFUSED ${key} closed`], code: 1, outcome: "refused", results: [] };
   const unchanged = (fresh: Lane): boolean => fresh.status === lane.status && fresh.claim?.at === lane.claim?.at;
   const skipped = (lines: string[], results: Check[]): CloseResult => ({
     lines: [...lines, `CLOSE_SKIPPED ${key} changed while its signals were checked`],
@@ -144,15 +150,8 @@ export const closeLane = async (
   );
   if (!closed) return skipped(lines, results);
 
-  if (deps.config.hooks.threadDone) {
-    const text = lane.claim?.evidence ?? note ?? "";
-    const argv = fill(deps.config.hooks.threadDone, {
-      thread: lane.thread ?? "",
-      key: lane.key,
-      text,
-    });
-    await deps.run(argv);
-  }
+  const hookError = await runThreadDone(deps, lane, lane.claim?.evidence ?? note ?? "");
+  if (hookError !== undefined) lines.push(`HOOK_FAIL ${key} threadDone ${hookError}`);
 
   let tabCloseError: string | undefined;
   try {
@@ -165,10 +164,22 @@ export const closeLane = async (
   const summary = {
     checks: results,
     ...(note !== undefined ? { note } : {}),
+    ...(hookError !== undefined ? { hookError } : {}),
     ...(tabCloseError !== undefined ? { tabCloseError } : {}),
   };
   lines.push(`CLOSED ${key} ${JSON.stringify(summary)}`);
   return { lines, code: 0, outcome: "closed", results };
+};
+
+/** Runs `hooks.threadDone`; what went wrong, if anything. A hook that wants a thread needs a lane that has one. */
+const runThreadDone = async (deps: FlowDeps, lane: Lane, text: string): Promise<string | undefined> => {
+  const hook = deps.config.hooks.threadDone;
+  if (!hook || (!lane.thread && hook.some((argument) => argument.includes("{thread}")))) return undefined;
+  const argv = fill(hook, { thread: lane.thread ?? "", key: lane.key, text });
+  const { code, out, err } = await deps.run(argv, { timeoutMs: HOOK_TIMEOUT_MS });
+  if (code === 0) return undefined;
+  const said = (err.trim() || out.trim()).replace(/\s+/g, " ").slice(-300);
+  return said === "" ? `exit ${code}` : `exit ${code}: ${said}`;
 };
 
 /** One watch pass: announce fresh claims, auto-close ripe ones, flag failing ones. */
@@ -177,15 +188,19 @@ export const watchTick = async (deps: FlowDeps, nowMs: number): Promise<string[]
   for (const lane of await deps.registry.list()) {
     if (lane.status !== "done-claimed" || !lane.claim) continue;
 
+    const claimAt = Date.parse(lane.claim.at);
+    const closesAt = claimAt + minutesMs(deps.config.closeAfterMin);
     if (lane.claimAnnounced !== true) {
-      lines.push(`LANE_DONE_CLAIMED ${lane.key}`);
+      const closes = Number.isFinite(closesAt) ? iso(closesAt) : "never";
+      lines.push(
+        `LANE_DONE_CLAIMED ${lane.key} pane=${lane.pane} closes=${closes} evidence=${JSON.stringify(lane.claim.evidence)}`,
+      );
       await deps.registry.update(lane.key, (fresh) =>
         fresh.claim?.at === lane.claim?.at ? { ...fresh, claimAnnounced: true } : null,
       );
     }
 
-    const claimAt = Date.parse(lane.claim.at);
-    if (!Number.isFinite(claimAt) || nowMs - claimAt <= minutesMs(deps.config.closeAfterMin)) continue;
+    if (!(nowMs > closesAt)) continue;
 
     const closed = await closeLane(deps, lane.key, undefined, { auto: true });
     lines.push(...closed.lines);
@@ -197,14 +212,13 @@ export const watchTick = async (deps: FlowDeps, nowMs: number): Promise<string[]
     const failing = closed.results.filter((result) => !result.ok);
     const first = failing[0];
     const details = failing.map((result) => `${result.signal} -> ${result.detail}`).join("; ");
-    lines.push(
-      ...(await promptSafely(
-        deps,
-        lane.pane,
-        `Done check failed: ${details}. Keep working and claim again with evidence.`,
-      )),
+    const delivery = await deliver(
+      deps.herdr,
+      lane.pane,
+      `Done check failed: ${details}. Keep working and claim again with evidence.`,
     );
-    lines.push(`LANE_NOT_DONE ${lane.key} ${first ? first.signal : lane.done}`);
+    lines.push(...delivery.lines);
+    lines.push(`LANE_NOT_DONE ${lane.key} ${first ? first.signal : lane.done} delivery=${delivery.outcome}`);
   }
   return lines;
 };

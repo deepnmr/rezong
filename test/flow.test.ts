@@ -57,7 +57,7 @@ describe("claimDone", () => {
     await registry.write(lane("alpha"));
     const result = await claimDone(deps, "alpha", "tests pass");
     expect(result.code).toBe(0);
-    expect(result.lines).toEqual(["CLAIMED alpha 2026-01-01T00:00:00.000Z"]);
+    expect(result.lines).toEqual(["CLAIMED alpha 2026-01-01T00:00:00.000Z closes=2026-01-01T00:05:00.000Z"]);
     const saved = await registry.read("alpha");
     expect(saved?.status).toBe("done-claimed");
     expect(saved?.claim).toEqual({ at: "2026-01-01T00:00:00.000Z", evidence: "tests pass" });
@@ -71,6 +71,16 @@ describe("claimDone", () => {
     expect(result.lines[0]).toStartWith("CLAIMED beta ");
     expect((await registry.read("beta"))?.status).toBe("done-claimed");
     expect((await registry.read("alpha"))?.status).toBe("working");
+    expect(world.prompts).toEqual([]);
+  });
+
+  test("a claim made from another pane is told to the lane, with the closing time", async () => {
+    await registry.write(lane("alpha"));
+    world.waitStates["w:p1"] = "timeout";
+    const result = await claimDone(deps, "alpha", "done", "w:p0");
+    expect(result.lines[0]).toEndWith("closes=2026-01-01T00:05:00.000Z delivery=unconfirmed");
+    expect(world.prompts[0]?.pane).toBe("w:p1");
+    expect(world.prompts[0]?.text).toContain("2026-01-01T00:05:00.000Z");
   });
 
   test("refuses a closed lane and an unknown lane", async () => {
@@ -90,7 +100,7 @@ describe("objectDone", () => {
     clock.advance(2 * 60_000);
     const result = await objectDone(deps, "alpha", "tests are red");
     expect(result.code).toBe(0);
-    expect(result.lines).toEqual(["OBJECTED alpha"]);
+    expect(result.lines).toEqual(["OBJECTED alpha delivery=delivered"]);
     const saved = await registry.read("alpha");
     expect(saved?.status).toBe("working");
     expect(saved?.claim).toBeUndefined();
@@ -98,6 +108,31 @@ describe("objectDone", () => {
     expect(world.prompts).toEqual([
       { pane: "w:p1", text: "Done objection: tests are red. Keep working and claim again with evidence." },
     ]);
+  });
+
+  test("says whether the objection reached the lane", async () => {
+    for (const [state, outcome] of [
+      ["timeout", "unconfirmed"],
+      ["error", "failed"],
+    ] as const) {
+      await registry.write(lane("alpha"));
+      await claimDone(deps, "alpha", "evidence");
+      world.waitStates["w:p1"] = state;
+      const { lines } = await objectDone(deps, "alpha", "red");
+      expect(lines[0]).toBe(`OBJECTED alpha delivery=${outcome}`);
+      expect(lines.slice(1).map((line) => line.split(" ")[0])).toEqual(outcome === "failed" ? ["PROMPT_FAIL"] : []);
+    }
+  });
+
+  test("a closed lane is refused and stays closed", async () => {
+    world.commands["true"] = 0;
+    await registry.write(lane("alpha"));
+    await claimDone(deps, "alpha", "evidence");
+    await closeLane(deps, "alpha");
+    const result = await objectDone(deps, "alpha", "too late");
+    expect(result).toEqual({ lines: ["OBJECT_REFUSED alpha closed"], code: 1 });
+    expect((await registry.read("alpha"))?.status).toBe("closed");
+    expect(world.prompts).toEqual([]);
   });
 
   test("outside the window or without a claim: OBJECT_TOO_LATE, code 2", async () => {
@@ -124,6 +159,7 @@ describe("closeLane", () => {
     };
     world.refs["acme/tool#12"] = "MERGED";
     world.commands["bun test"] = 0;
+    world.commands["notify --thread slack:T1 --key alpha --text all green"] = 0;
     world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "pi" });
     await registry.write(
       lane("alpha", { done: "merged acme/tool#12 and file /tmp/present.txt and cmd bun test" }),
@@ -155,6 +191,48 @@ describe("closeLane", () => {
     ]);
     expect(world.tabsClosed).toEqual(["w:t1"]);
     expect((await registry.read("alpha"))?.status).toBe("closed");
+  });
+
+  test("runs the signals in the lane's folder", async () => {
+    world.commands["true"] = 0;
+    await registry.write(lane("alpha", { cwd: "/repo/lane" }));
+    await closeLane(deps, "alpha");
+    expect(world.options[world.calls.findIndex((argv) => argv[0] === "true")]?.cwd).toBe("/repo/lane");
+  });
+
+  test("a closed lane is refused: nothing is checked, nothing changes", async () => {
+    await registry.write(lane("alpha", { status: "closed" }));
+    const result = await closeLane(deps, "alpha");
+    expect(result.code).toBe(1);
+    expect(result.lines).toEqual(["CLOSE_REFUSED alpha closed"]);
+    expect(world.calls).toEqual([]);
+    expect((await registry.read("alpha"))?.status).toBe("closed");
+  });
+
+  test("a failing threadDone hook is reported, and the lane still closes", async () => {
+    deps.config = { ...state.config, hooks: { threadDone: ["notify", "{thread}"] } };
+    world.commands["true"] = 0;
+    world.commands["notify slack:T1"] = { code: 3, out: "", err: "no\nsuch thread\n" };
+    await registry.write(lane("alpha"));
+    const result = await closeLane(deps, "alpha");
+    expect(result.code).toBe(0);
+    expect(result.lines[1]).toBe("HOOK_FAIL alpha threadDone exit 3: no such thread");
+    expect(result.lines[2]).toContain('"hookError":"exit 3: no such thread"');
+    expect((await registry.read("alpha"))?.status).toBe("closed");
+  });
+
+  test("without a thread, a hook that wants one is left out", async () => {
+    world.commands["true"] = 0;
+    const { thread: _thread, ...rest } = lane("alpha");
+    deps.config = { ...state.config, hooks: { threadDone: ["notify", "--thread={thread}"] } };
+    await registry.write(rest);
+    await closeLane(deps, "alpha");
+    expect(world.calls.some((argv) => argv[0] === "notify")).toBe(false);
+
+    deps.config = { ...state.config, hooks: { threadDone: ["notify", "{key}"] } };
+    await registry.write({ ...rest, key: "beta" });
+    await closeLane(deps, "beta");
+    expect(world.calls).toContainEqual(["notify", "beta"]);
   });
 
   test("a failing signal: SIGNAL FAIL, not-done, code 2, tab stays open", async () => {
@@ -212,9 +290,11 @@ describe("changes made while a close is checking", () => {
 describe("watchTick", () => {
   test("announces a new claim exactly once", async () => {
     await registry.write(lane("alpha"));
-    await claimDone(deps, "alpha", "evidence");
+    await claimDone(deps, "alpha", 'all "green"\nPR 12');
     const first = await watchTick(deps, clock.now());
-    expect(first).toEqual(["LANE_DONE_CLAIMED alpha"]);
+    expect(first).toEqual([
+      'LANE_DONE_CLAIMED alpha pane=w:p1 closes=2026-01-01T00:05:00.000Z evidence="all \\"green\\"\\nPR 12"',
+    ]);
     const second = await watchTick(deps, clock.now());
     expect(second).toEqual([]);
   });
@@ -226,7 +306,7 @@ describe("watchTick", () => {
     await claimDone(deps, "alpha", "green");
     clock.advance(6 * 60_000);
     const lines = await watchTick(deps, clock.now());
-    expect(lines[0]).toBe("LANE_DONE_CLAIMED alpha");
+    expect(lines[0]).toStartWith("LANE_DONE_CLAIMED alpha ");
     expect(lines).toContain("SIGNAL OK cmd bun test -> exit 0");
     expect(lines[lines.length - 1]).toBe("LANE_CLOSED alpha");
     expect(world.tabsClosed).toEqual(["w:t1"]);
@@ -240,7 +320,7 @@ describe("watchTick", () => {
     clock.advance(6 * 60_000);
     const lines = await watchTick(deps, clock.now());
     expect(lines.some((line) => line.startsWith("PROMPT_FAIL w:p1"))).toBe(true);
-    expect(lines[lines.length - 1]).toBe("LANE_NOT_DONE alpha cmd bun test");
+    expect(lines[lines.length - 1]).toBe("LANE_NOT_DONE alpha cmd bun test delivery=failed");
     expect((await registry.read("alpha"))?.status).toBe("not-done");
   });
 
@@ -251,7 +331,7 @@ describe("watchTick", () => {
     clock.advance(6 * 60_000);
     const lines = await watchTick(deps, clock.now());
     expect(lines).toContain("SIGNAL FAIL cmd bun test -> exit 1");
-    expect(lines[lines.length - 1]).toBe("LANE_NOT_DONE alpha cmd bun test");
+    expect(lines[lines.length - 1]).toBe("LANE_NOT_DONE alpha cmd bun test delivery=delivered");
     expect((await registry.read("alpha"))?.status).toBe("not-done");
     const prompt = world.prompts[world.prompts.length - 1];
     expect(prompt?.pane).toBe("w:p1");
