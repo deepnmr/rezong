@@ -293,7 +293,9 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
   disk free GB (`df -k <stateDir>`), agent pane count. Prints `HOST_GUARD ALERT <reasons>` when any
   threshold breaks, `HOST_GUARD CLEAR` on recovery, and `COMPUTE_READY`/`COMPUTE_BUSY` transitions
   against `loadOk`.
-- `can-launch`: exit 0 `CAN_LAUNCH`, or exit 4 `HOLD <reasons>` (memory, disk, panesMax; never CPU).
+- `can-launch`: exit 0 `CAN_LAUNCH`, or exit 4 `HOLD <reasons>` (memory, disk, pane count >= panesMax, as
+  one more would exceed it; never CPU). `panesMax` 0 switches the pane limit off here and in `guard`,
+  which alerts only above it.
 - `heavy <label> -- <cmd...>` / `heavy --status`: slot files `<stateDir>/heavy/<label>.<pid>.json`;
   stale slots (pid dead) are reaped. Admit while active < heavySlots and load1 < heavyMaxLoad, else
   wait 15 s and retry (print `HEAVY WAIT <reason>` once a minute). Run the command inheriting stdio;

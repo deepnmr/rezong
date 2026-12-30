@@ -481,16 +481,32 @@ describe("guard", () => {
 });
 
 describe("can-launch", () => {
-  test("holds on panesMax but never on CPU load", async () => {
+  test("holds once panesMax is reached but never on CPU load", async () => {
     const { deps, world, sample } = makeDeps(newWorld(), {
-      guard: { ...state.config.guard, panesMax: 1 },
+      guard: { ...state.config.guard, panesMax: 2 },
     });
     sample.load1 = 999;
     addPane(world, "w:p1", "idle");
     expect(await canLaunch(deps)).toEqual({ lines: ["CAN_LAUNCH"], code: 0 });
 
     addPane(world, "w:p2", "idle");
-    expect(await canLaunch(deps)).toEqual({ lines: ["HOLD panes 2>1"], code: 4 });
+    expect(await canLaunch(deps)).toEqual({ lines: ["HOLD panes 2>=2"], code: 4 });
+  });
+
+  test("panesMax 0 switches the pane limit off, for can-launch and for guard", async () => {
+    const { deps, world } = makeDeps(newWorld(), { guard: { ...state.config.guard, panesMax: 0 } });
+    addPane(world, "w:p1", "idle");
+    expect(await canLaunch(deps)).toEqual({ lines: ["CAN_LAUNCH"], code: 0 });
+    expect((await guardTick(deps, { alert: false, busy: false })).lines).toEqual([]);
+  });
+
+  test("guard alerts only above panesMax: a full host is at its limit, not over it", async () => {
+    const { deps, world } = makeDeps(newWorld(), { guard: { ...state.config.guard, panesMax: 1 } });
+    addPane(world, "w:p1", "idle");
+    const full = await guardTick(deps, { alert: false, busy: false });
+    expect(full.lines).toEqual([]);
+    addPane(world, "w:p2", "idle");
+    expect((await guardTick(deps, full.next)).lines).toEqual(["HOST_GUARD ALERT panes 2>1"]);
   });
 
   test("holds on low memory and low disk", async () => {

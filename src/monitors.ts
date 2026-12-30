@@ -216,7 +216,7 @@ const guardReasons = (config: RezongConfig, sample: HostSample, paneCount: numbe
   if (sample.load1 > guard.loadAlert) reasons.push(`load1 ${sample.load1}>${guard.loadAlert}`);
   if (sample.memFreePct < guard.memFreeMinPct) reasons.push(`mem ${sample.memFreePct}%<${guard.memFreeMinPct}%`);
   if (sample.diskFreeGb < guard.diskFreeMinGb) reasons.push(`disk ${sample.diskFreeGb}GB<${guard.diskFreeMinGb}GB`);
-  if (paneCount > guard.panesMax) reasons.push(`panes ${paneCount}>${guard.panesMax}`);
+  if (guard.panesMax > 0 && paneCount > guard.panesMax) reasons.push(`panes ${paneCount}>${guard.panesMax}`);
   return reasons;
 };
 
@@ -236,7 +236,7 @@ export const guardTick = async (
   return { lines, next: { alert, busy } };
 };
 
-/** Launch admission: HOLD on memory, disk or pane-count breaches; CPU load never holds. */
+/** Launch admission: HOLD on low memory, low disk or when no pane is left under panesMax; CPU load never holds. */
 export const canLaunch = async (deps: MonitorDeps): Promise<{ lines: string[]; code: 0 | 4 }> => {
   const sample = await deps.host();
   const paneCount = (await deps.herdr.panes()).length;
@@ -244,7 +244,7 @@ export const canLaunch = async (deps: MonitorDeps): Promise<{ lines: string[]; c
   const reasons: string[] = [];
   if (sample.memFreePct < guard.memFreeMinPct) reasons.push(`mem ${sample.memFreePct}%<${guard.memFreeMinPct}%`);
   if (sample.diskFreeGb < guard.diskFreeMinGb) reasons.push(`disk ${sample.diskFreeGb}GB<${guard.diskFreeMinGb}GB`);
-  if (paneCount > guard.panesMax) reasons.push(`panes ${paneCount}>${guard.panesMax}`);
+  if (guard.panesMax > 0 && paneCount >= guard.panesMax) reasons.push(`panes ${paneCount}>=${guard.panesMax}`);
   return reasons.length > 0 ? { lines: [`HOLD ${reasons.join(", ")}`], code: 4 } : { lines: ["CAN_LAUNCH"], code: 0 };
 };
 
