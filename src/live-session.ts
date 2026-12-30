@@ -94,6 +94,9 @@ export const paneSession = async (
   }
 };
 
+export const takenSessions = (lanes: readonly Lane[], key?: string): Set<string> =>
+  new Set(lanes.flatMap((lane) => (lane.key !== key && lane.session !== undefined ? [lane.session] : [])));
+
 /** The session of a lane, best evidence first. */
 export const laneSession = async (
   deps: SessionDeps,

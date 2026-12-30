@@ -152,6 +152,32 @@ describe("objectDone", () => {
 });
 
 describe("closeLane", () => {
+  test("keeps the session and a receipt of the checks and the cleanup on the lane", async () => {
+    const session = "0f9d2c4e-1a2b-4c3d-8e9f-0123456789ab";
+    world.commands["true"] = 0;
+    world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "numaru" });
+    world.processes = [
+      { pid: 2, ppid: 1, elapsed: "01:00", command: "nmr" },
+      { pid: 3, ppid: 2, elapsed: "00:05", command: `bash PI_SESSION_ID=${session}` },
+    ];
+    await registry.write(lane("alpha"));
+    const { results, code } = await closeLane(deps, "alpha", "shipped");
+    expect(code).toBe(0);
+    const saved = await registry.read("alpha");
+    expect(saved?.session).toBe(session);
+    expect(saved?.receipt).toEqual({ at: "2026-01-01T00:00:00.000Z", checks: results, tab: "closed", note: "shipped" });
+
+    await registry.write(lane("beta", { tab: "w:t2", pane: "w:p2" }));
+    await closeLane(deps, "beta");
+    expect((await registry.read("beta"))?.receipt?.tab).toBe("gone");
+  });
+
+  test("a check that fails leaves no receipt", async () => {
+    await registry.write(lane("alpha", { done: "cmd false" }));
+    expect((await closeLane(deps, "alpha")).code).toBe(2);
+    expect((await registry.read("alpha"))?.receipt).toBeUndefined();
+  });
+
   test("all signals ok: SIGNAL OK lines, threadDone hook, tab closed, lane closed", async () => {
     deps.config = {
       ...state.config,

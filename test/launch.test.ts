@@ -36,12 +36,13 @@ const setup = (over: Partial<RezongConfig> = {}, clockOver?: Clock): Setup => {
   cleanups.push(state.done);
   const config: RezongConfig = { ...state.config, ...over };
   const world = newWorld();
-  const herdr = new Herdr(fakeRunner(world));
+  const run = fakeRunner(world);
+  const herdr = new Herdr(run);
   const registry = new Registry(config.stateDir);
   const clock = fakeClock(START_MS);
   const briefFile = join(state.dir, "brief.md");
   writeFileSync(briefFile, "Do the thing.\nCarefully.");
-  const deps: LaunchDeps = { config, herdr, registry, clock: clockOver ?? clock, cliPath: CLI };
+  const deps: LaunchDeps = { config, herdr, run, registry, clock: clockOver ?? clock, cliPath: CLI };
   return { world, config, registry, clock, deps, briefFile, stateDir: config.stateDir };
 };
 
@@ -181,6 +182,7 @@ test("launch creates the tab, runs the agent and reaches STARTUP_OK when the goa
   expect(lane?.pane).toBe("w:p9");
   expect(lane?.tab).toBe("w:t9");
   expect(lane?.thread).toBe("C1:9");
+  expect(lane?.session).toBe(UUID);
   expect(lane?.brief).toBe(resolve(join(config.stateDir, "lanes", "alpha.brief.md")));
   expect(await Bun.file(lane?.brief ?? "").text()).toContain("<!-- rezong footer end -->");
 });
@@ -349,6 +351,10 @@ test("adopt registers an existing agent pane and refuses an unknown one", async 
     agent_status: "idle",
     cwd: "/elsewhere",
   });
+  world.processes = [
+    { pid: 2, ppid: 1, elapsed: "01:00", command: "nmr" },
+    { pid: 3, ppid: 2, elapsed: "00:05", command: `bash PI_SESSION_ID=${UUID}` },
+  ];
 
   const adopted = await adoptLane(deps, { ...baseInput(briefFile), pane: "w:p4", thread: "C2:7" });
   expect(adopted.code).toBe(0);
@@ -361,6 +367,7 @@ test("adopt registers an existing agent pane and refuses an unknown one", async 
   expect(lane?.cwd).toBe("/elsewhere");
   expect(lane?.brief).toBe(briefFile);
   expect(lane?.thread).toBe("C2:7");
+  expect(lane?.session).toBe(UUID);
 
   const unknown = await adoptLane(deps, { ...baseInput(briefFile), key: "beta", pane: "w:p99" });
   expect(unknown.code).toBe(1);

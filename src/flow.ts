@@ -2,8 +2,9 @@ import { fill, type RezongConfig } from "./config.ts";
 import { deliver } from "./delivery.ts";
 import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
+import { laneSession, takenSessions } from "./live-session.ts";
 import { runTicks } from "./loop.ts";
-import { Registry, withStatus, type Lane } from "./registry.ts";
+import { Registry, withStatus, type Lane, type Receipt } from "./registry.ts";
 import { announceReports, redact } from "./relay.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
@@ -159,24 +160,34 @@ export const closeLane = async (
     return turnBack(lines, [...results, ...checks], "unpushed work");
   }
 
+  // Asked while the pane still lives: a lane is opened again by its session.
+  const session = await laneSession(deps, lane, takenSessions(await deps.registry.list(), key));
+
   // Closed first, tidied after: a second close or an objection arriving now finds the lane closed.
   const closed = await deps.registry.update(key, (fresh) =>
     fresh.status === "closed" || (options.auto === true && !unchanged(fresh))
       ? null
-      : withStatus(fresh, "closed", note, iso(deps.clock.now())),
+      : {
+          ...withStatus(fresh, "closed", note, iso(deps.clock.now())),
+          ...(session !== undefined ? { session } : {}),
+        },
   );
   if (!closed) return skipped(lines, results);
 
   const hookError = await runThreadDone(deps, lane, lane.claim?.evidence ?? note ?? "");
   if (hookError !== undefined) lines.push(`HOOK_FAIL ${key} threadDone ${hookError}`);
 
+  let tab: Receipt["tab"] = "gone";
   let tabCloseError: string | undefined;
   try {
     const panes = await deps.herdr.panes();
-    if (wasAdopted(lane)) {
-      if (panes.some((pane) => pane.paneId === lane.pane)) await deps.herdr.paneClose(lane.pane);
-    } else if (panes.some((pane) => pane.tabId === lane.tab)) await deps.herdr.tabClose(lane.tab);
+    const adopted = wasAdopted(lane);
+    if (panes.some((pane) => (adopted ? pane.paneId === lane.pane : pane.tabId === lane.tab))) {
+      await (adopted ? deps.herdr.paneClose(lane.pane) : deps.herdr.tabClose(lane.tab));
+      tab = "closed";
+    }
   } catch (error) {
+    tab = "open";
     tabCloseError = String(error instanceof Error ? error.message : error);
   }
   for (const tree of trees) {
@@ -196,6 +207,8 @@ export const closeLane = async (
     ...(hookError !== undefined ? { hookError } : {}),
     ...(tabCloseError !== undefined ? { tabCloseError } : {}),
   };
+  const receipt: Receipt = { at: iso(deps.clock.now()), tab, ...summary };
+  await deps.registry.update(key, (fresh) => ({ ...fresh, receipt }));
   lines.push(`CLOSED ${key} ${JSON.stringify(summary)}`);
   return { lines, code: 0, outcome: "closed", results };
 };

@@ -78,15 +78,22 @@ One JSON file per lane: `<stateDir>/lanes/<key>.json`, written atomically (tmp +
 `/^[a-z0-9][a-z0-9-]{0,63}$/` and must not be `lead`.
 
 ```ts
+type Receipt = {
+  at: string; checks: { signal: string; ok: boolean; detail: string }[];
+  tab: "closed" | "gone" | "open"; tabCloseError?: string;   // open: closing it failed
+  note?: string; hookError?: string;
+};
 type Lane = {
   key: string; title: string; thread?: string;      // messenger thread ref, opaque to rezong
   brief: string; done: string;                      // brief path and done-signal text
   cwd: string; model: string;
   pane: string; tab: string;                        // herdr ids
+  session?: string;                                 // numaru session id
   openedAt: string;                                 // ISO
   status: "working" | "paused" | "done-claimed" | "not-done" | "closed";
   pausedFrom?: "working" | "not-done";
   claim?: { at: string; evidence: string };
+  receipt?: Receipt;                                // of the last close
   objection?: { at: string; reason: string };
   lastActivityAt: number;                           // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number; lastPostedReportAt?: number;
@@ -106,6 +113,8 @@ host, pid and a counter), reads the lane again, applies the synchronous `change`
 returns null to leave the lane alone. A lock whose process is dead, or older than 10 s, is taken over; one
 that stays held for 15 s is an error. Nothing slow (prompts, signal checks, hooks) happens under the lock, so
 callers decide inside `change` on the fresh lane, never on a copy read earlier.
+`session` is recorded by `launch` at `STARTUP_OK`, by `adopt` when it can be found, by `sync --write`, and by
+`close` together with status `closed`, before the tab goes. `receipt` follows once the tab is dealt with.
 
 ## Journals (`src/journal.ts`)
 
@@ -381,10 +390,13 @@ API error string. Errors never show the bot token of a Telegram address.
 
 ## Ops (`src/cli.ts` helpers)
 
-- `sync`: table `key | pane | agent_status | session | status`; session id from `sessions.ts`.
-  Registered lanes whose pane is missing print `VANISHED <key>`; agent panes (in the watched
-  workspaces, not ignored, not the lead) without a lane print `UNREGISTERED <pane>`.
-- `boot`: read-only after a restart: config and state paths, lane table with last report per lane,
+- `sync [--all] [--write]`: table `key | pane | agent_status | session | status | thread` of the lanes that
+  are not closed; the session as in "numaru sessions". Closed lanes are only counted (`CLOSED_LANES <n>`),
+  `--all` lists them with their recorded session. Then the drift: `VANISHED <key>` for a missing pane,
+  `SESSION_CHANGED <key> <recorded> -> <found>`, and `UNREGISTERED <pane> session=<id|-> title=<title|->` for
+  agent panes (in the watched workspaces, not ignored, not the lead) that no open lane owns. Only `--write`
+  changes anything: it records the session ids found and prints `SESSION_SAVED <key> <id>` for each new one.
+- `boot`: read-only after a restart: config and state paths, lane table with last report per lane that is not closed,
   pending claims with their age, and the `sync` drift lines. Exit 1 when state or config is unreadable.
 - `catalog [cmd]`: list commands or print one usage block.
 
@@ -394,7 +406,8 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
-`INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
+`INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`,
+`CLOSED_LANES`, `SESSION_CHANGED`, `SESSION_SAVED`, `UNREGISTERED`).
 
 ## Tests
 

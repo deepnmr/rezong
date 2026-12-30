@@ -66,7 +66,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     usage: "worklog add <title> --source S | note <id> --text T | close <id> --result R | list [--open] | find <text>",
     desc: "event-sourced worklog; entries print as JSON lines",
   },
-  sync: { usage: "sync", desc: "print the lane table and registry/herdr drift" },
+  sync: {
+    usage: "sync [--all] [--write]",
+    desc: "print the lane table and registry/herdr drift; --all adds closed lanes, --write records session ids",
+  },
   boot: { usage: "boot", desc: "read-only state summary after a restart" },
   freshness: { usage: "freshness [--loop MIN]", desc: "nudge quiet lanes and post their reports" },
   "dead-panes": { usage: "dead-panes [--loop MIN]", desc: "report panes that look dead twice in a row, and panes nobody can identify" },
@@ -174,11 +177,19 @@ const main = async (argv: string[]): Promise<number> => {
   const clock = realClock;
   const cliPath = fileURLToPath(import.meta.url);
   const host = realHost(spawnRunner, config.stateDir);
-  const launchDeps: LaunchDeps = { config, herdr, registry, clock, cliPath };
+  const launchDeps: LaunchDeps = { config, herdr, registry, run: spawnRunner, clock, cliPath };
   const flowDeps: FlowDeps = { config, herdr, registry, journal, clock, run: spawnRunner };
   const monitorDeps: MonitorDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
   const heavyDeps: HeavyDeps = { config, clock, host };
-  const opsDeps: OpsDeps = { config, herdr, registry, journal, clock, configPath: resolve(configPath()) };
+  const opsDeps: OpsDeps = {
+    config,
+    herdr,
+    registry,
+    journal,
+    run: spawnRunner,
+    clock,
+    configPath: resolve(configPath()),
+  };
 
   const messengerDeps: MessengerDeps = {
     http: fetchHttp,
@@ -403,9 +414,11 @@ const main = async (argv: string[]): Promise<number> => {
       throw new UsageError(`worklog: unknown subcommand "${sub ?? ""}"\n${usageOf(cmd)}`);
     }
 
-    case "sync":
-      print(await syncLines(opsDeps));
+    case "sync": {
+      const { values } = parseCommand({ args: rest, options: { all: { type: "boolean" }, write: { type: "boolean" } } });
+      print(await syncLines(opsDeps, { all: values.all === true, write: values.write === true }));
       return 0;
+    }
 
     case "boot": {
       const { lines, code } = await bootLines(opsDeps);

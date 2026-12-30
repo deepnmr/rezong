@@ -8,13 +8,15 @@ import { configPath, envVar, fill, underHome, type RezongConfig } from "./config
 import type { Herdr } from "./herdr.ts";
 import { Registry, validKey, type Lane } from "./registry.ts";
 import { parseDone } from "./signals.ts";
-import { laneGoalActive } from "./sessions.ts";
-import type { Clock } from "./types.ts";
+import { laneSession, takenSessions } from "./live-session.ts";
+import { laneGoalActive, laneSessionId } from "./sessions.ts";
+import type { Clock, Runner } from "./types.ts";
 
 export type LaunchDeps = {
   config: RezongConfig;
   herdr: Herdr;
   registry: Registry;
+  run: Runner;
   clock: Clock;
   /** Absolute path of src/cli.ts, passed in by the CLI. */
   cliPath: string;
@@ -196,6 +198,8 @@ export const launchLane = async (
       READY.has(status) &&
       laneGoalActive(config.sessionsDir, cwd, input.key, launchStartMs)
     ) {
+      const session = laneSessionId(config.sessionsDir, cwd, input.key, launchStartMs);
+      if (session !== undefined) await registry.update(input.key, (fresh) => ({ ...fresh, session }));
       lines.push(`STARTUP_OK ${input.key} ${paneId}`);
       return { lines, code: 0 };
     }
@@ -246,6 +250,7 @@ export const adoptLane = async (
     lastActivityAt: now,
     history: [{ at: new Date(now).toISOString(), status: "working", note: "adopted" }],
   };
-  await registry.write(lane);
+  const session = await laneSession(deps, lane, takenSessions(await registry.list()));
+  await registry.write({ ...lane, ...(session !== undefined ? { session } : {}) });
   return { lines: [`ADOPTED ${input.key} pane=${input.pane}`], code: 0 };
 };

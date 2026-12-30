@@ -24,9 +24,11 @@ afterEach(() => {
 
 const makeDeps = (world: World, over: Partial<RezongConfig> = {}): OpsDeps => {
   const config: RezongConfig = { ...state.config, ...over };
+  const run = fakeRunner(world);
   return {
     config,
-    herdr: new Herdr(fakeRunner(world)),
+    run,
+    herdr: new Herdr(run),
     registry: new Registry(config.stateDir),
     journal: new Journal(config.stateDir),
     clock: fakeClock(T0),
@@ -68,14 +70,14 @@ test("sync prints the header and one row per lane, with session and agent status
   world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "pi", agent_status: "working" });
   world.panes.push({ pane_id: "w:p2", workspace_id: "w", tab_id: "w:t2" });
   const deps = makeDeps(world);
-  await deps.registry.write(makeLane());
+  await deps.registry.write(makeLane({ thread: "C1:9" }));
   await deps.registry.write(makeLane({ key: "k2", pane: "w:p2", tab: "w:t2" }));
   writeLaneSession(deps.config, "k1", T0 - 5 * MIN);
 
   const lines = await syncLines(deps);
-  expect(lines[0]).toBe("key | pane | agent_status | session | status");
-  expect(lines[1]).toBe(`k1 | w:p1 | working | ${UUID} | working`);
-  expect(lines[2]).toBe("k2 | w:p2 | - | - | working");
+  expect(lines[0]).toBe("key | pane | agent_status | session | status | thread");
+  expect(lines[1]).toBe(`k1 | w:p1 | working | ${UUID} | working | C1:9`);
+  expect(lines[2]).toBe("k2 | w:p2 | - | - | working | -");
   expect(lines.length).toBe(3);
 });
 
@@ -105,7 +107,7 @@ test("sync prints UNREGISTERED only for watched, unowned, non-lead agent panes",
 
   const lines = await syncLines(deps);
   const unregistered = lines.filter((line) => line.startsWith("UNREGISTERED"));
-  expect(unregistered).toEqual(["UNREGISTERED w:p1"]);
+  expect(unregistered).toEqual(["UNREGISTERED w:p1 session=- title=-"]);
 });
 
 test("boot prints config/state, the sync table, last reports and pending claim ages", async () => {
@@ -130,7 +132,7 @@ test("boot prints config/state, the sync table, last reports and pending claim a
   expect(code).toBe(0);
   expect(lines[0]).toBe("CONFIG /cfg/config.json");
   expect(lines[1]).toBe(`STATE ${deps.config.stateDir}`);
-  expect(lines).toContain("key | pane | agent_status | session | status");
+  expect(lines).toContain("key | pane | agent_status | session | status | thread");
   expect(lines).toContain("LAST k1 | milestone | halfway");
   expect(lines).toContain("LAST k2 | none");
   expect(lines).toContain("CLAIM k2 3m");
@@ -153,5 +155,48 @@ test("boot tolerates a missing state dir as a fresh install", async () => {
 
   const { lines, code } = await bootLines(deps);
   expect(code).toBe(0);
-  expect(lines).toContain("key | pane | agent_status | session | status");
+  expect(lines).toContain("key | pane | agent_status | session | status | thread");
+});
+
+const child = (session: string) => [
+  { pid: 2, ppid: 1, elapsed: "01:00", command: "nmr" },
+  { pid: 3, ppid: 2, elapsed: "00:05", command: `bash PI_SESSION_ID=${session}` },
+];
+const OTHER = "0f9d2c4e-1a2b-4c3d-8e9f-ffffffffffff";
+
+test("sync names a session switched inside the pane; only --write records it", async () => {
+  const world = newWorld();
+  world.panes.push({ pane_id: "w:p1", workspace_id: "w", agent: "numaru", agent_status: "working", cwd: "/repo" });
+  world.processes = child(OTHER);
+  const deps = makeDeps(world);
+  await deps.registry.write(makeLane({ session: UUID }));
+
+  const lines = await syncLines(deps);
+  expect(lines[1]).toBe(`k1 | w:p1 | working | ${OTHER} | working | -`);
+  expect(lines).toContain(`SESSION_CHANGED k1 ${UUID} -> ${OTHER}`);
+  expect((await deps.registry.read("k1"))?.session).toBe(UUID);
+
+  expect(await syncLines(deps, { write: true })).toContain(`SESSION_SAVED k1 ${OTHER}`);
+  expect((await deps.registry.read("k1"))?.session).toBe(OTHER);
+  const settled = await syncLines(deps, { write: true });
+  expect(settled.filter((line) => line.startsWith("SESSION_"))).toEqual([]);
+});
+
+test("sync shows session and title of a pane without a lane, on one line", async () => {
+  const world = newWorld();
+  world.panes.push({ pane_id: "w:p1", workspace_id: "w", agent: "numaru", terminal_title: "fix\nthe gate" });
+  world.processes = child(OTHER);
+  expect(await syncLines(makeDeps(world))).toContain(`UNREGISTERED w:p1 session=${OTHER} title=fix the gate`);
+});
+
+test("closed lanes leave the table unless all are asked for, and no longer own their pane", async () => {
+  const world = newWorld();
+  world.panes.push({ pane_id: "w:p1", workspace_id: "w", agent: "numaru" });
+  const deps = makeDeps(world);
+  await deps.registry.write(makeLane({ key: "old", status: "closed", session: UUID, thread: "C1:9" }));
+
+  const lines = await syncLines(deps);
+  expect(lines).toEqual([lines[0] as string, "CLOSED_LANES 1", "UNREGISTERED w:p1 session=- title=-"]);
+  expect(await syncLines(deps, { all: true })).toContain(`old | w:p1 | - | ${UUID} | closed | C1:9`);
+  expect((await bootLines(deps)).lines).not.toContain("LAST old | none");
 });

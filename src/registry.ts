@@ -4,6 +4,17 @@ import { join } from "node:path";
 
 export type LaneStatus = "working" | "paused" | "done-claimed" | "not-done" | "closed";
 
+/** What the last close proved, and what became of the tab: `open` when closing it failed. */
+export type Receipt = {
+  at: string;
+  checks: { signal: string; ok: boolean; detail: string }[];
+  tab: "closed" | "gone" | "open";
+  tabCloseError?: string;
+  /** What `hooks.threadDone` failed with. */
+  hookError?: string;
+  note?: string;
+};
+
 export type Lane = {
   key: string;
   title: string;
@@ -19,6 +30,7 @@ export type Lane = {
   status: LaneStatus;
   pausedFrom?: "working" | "not-done";
   claim?: { at: string; evidence: string };
+  receipt?: Receipt;
   objection?: { at: string; reason: string };
   lastActivityAt: number; // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number;
