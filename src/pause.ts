@@ -1,5 +1,5 @@
 import type { FlowDeps } from "./flow.ts";
-import { withStatus, type Lane } from "./registry.ts";
+import { withStatus } from "./registry.ts";
 
 export type PauseResult = { lines: string[]; code: 0 | 2 | 3 };
 
@@ -42,10 +42,10 @@ export const pauseLane = async (deps: FlowDeps, key: string, note?: string): Pro
     return { lines: [`PAUSE_UNVERIFIED ${key} ${lastScreen.split("\n").join(" | ")}`], code: 3 };
   }
 
-  const pausedFrom: "working" | "not-done" =
-    lane.status === "working" || lane.status === "not-done" ? lane.status : "working";
-  const paused: Lane = { ...withStatus(lane, "paused", note, iso(deps.clock.now())), pausedFrom };
-  await deps.registry.write(paused);
+  await deps.registry.update(key, (fresh) => ({
+    ...withStatus(fresh, "paused", note, iso(deps.clock.now())),
+    pausedFrom: fresh.status === "not-done" ? "not-done" : "working",
+  }));
   await deps.herdr.sendKeys(lane.pane, "escape");
   return { lines: [`PAUSED ${key}`], code: 0 };
 };
@@ -64,11 +64,9 @@ export const resumeLane = async (deps: FlowDeps, key: string, note?: string): Pr
   }
 
   const now = deps.clock.now();
-  const { pausedFrom: _pausedFrom, ...rest } = lane;
-  const resumed: Lane = {
-    ...withStatus(rest as Lane, lane.pausedFrom ?? "working", note, iso(now)),
+  await deps.registry.update(key, ({ pausedFrom, ...rest }) => ({
+    ...withStatus(rest, pausedFrom ?? "working", note, iso(now)),
     lastActivityAt: now,
-  };
-  await deps.registry.write(resumed);
+  }));
   return { lines: [`RESUMED ${key}`], code: 0 };
 };

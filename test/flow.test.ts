@@ -169,6 +169,46 @@ describe("closeLane", () => {
   });
 });
 
+describe("changes made while a close is checking", () => {
+  // The done check of alpha runs this first, as if another process had done it.
+  const whileChecking = (change: () => Promise<unknown>): void => {
+    const run = deps.run;
+    deps.run = async (argv, options) => {
+      if (argv.includes("check-it")) await change();
+      return run(argv, options);
+    };
+  };
+
+  test("an objection during the automatic close wins: nothing is closed", async () => {
+    world.commands["check-it"] = 0;
+    world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "pi" });
+    await registry.write(lane("alpha", { done: "cmd check-it" }));
+    await claimDone(deps, "alpha", "green");
+    clock.advance(6 * 60_000);
+    whileChecking(async () => {
+      const fresh = (await registry.read("alpha")) as Lane;
+      delete fresh.claim;
+      await registry.write({ ...fresh, status: "working" });
+    });
+    const lines = await watchTick(deps, clock.now());
+    expect(lines.some((line) => line.startsWith("CLOSE_SKIPPED alpha"))).toBe(true);
+    expect((await registry.read("alpha"))?.status).toBe("working");
+    expect(world.tabsClosed).toEqual([]);
+  });
+
+  test("a new claim made during a failing check is not turned back", async () => {
+    await registry.write(lane("alpha", { done: "cmd check-it" }));
+    await claimDone(deps, "alpha", "first");
+    clock.advance(6 * 60_000);
+    whileChecking(async () => claimDone(deps, "alpha", "second"));
+    await watchTick(deps, clock.now());
+    const saved = await registry.read("alpha");
+    expect(saved?.status).toBe("done-claimed");
+    expect(saved?.claim?.evidence).toBe("second");
+    expect(world.prompts).toEqual([]);
+  });
+});
+
 describe("watchTick", () => {
   test("announces a new claim exactly once", async () => {
     await registry.write(lane("alpha"));

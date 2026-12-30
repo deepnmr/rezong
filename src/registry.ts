@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 
 export type LaneStatus = "working" | "paused" | "done-claimed" | "not-done" | "closed";
@@ -21,6 +22,8 @@ export type Lane = {
   lastActivityAt: number; // ms; set by launch, report, nudge delivery
   lastNudgeAt?: number;
   lastPostedReportAt?: number;
+  /** Set once `watch` has announced the current claim. */
+  claimAnnounced?: boolean;
   history: { at: string; status: LaneStatus; note?: string }[];
 };
 
@@ -35,17 +38,103 @@ export const withStatus = (lane: Lane, status: LaneStatus, note: string | undefi
   history: [...lane.history, { at: atIso, status, ...(note !== undefined ? { note } : {}) }],
 });
 
+const LOCK_WAIT_MS = 25;
+const LOCK_TRIES = 600;
+/** A holder only reads, changes and renames one small file, so an older lock belongs to nobody. */
+const LOCK_STALE_MS = 10_000;
+
+export type LockTools = { sleep(ms: number): Promise<void>; alive(pid: number): boolean };
+
+const realTools: LockTools = {
+  sleep: (ms) => Bun.sleep(ms),
+  alive: (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
+};
+
 /** One JSON file per lane under `<stateDir>/lanes/<key>.json`, written atomically. */
 export class Registry {
   private static writes = 0;
   private readonly lanesDir: string;
 
-  constructor(stateDir: string) {
+  constructor(
+    stateDir: string,
+    private readonly tools: LockTools = realTools,
+  ) {
     this.lanesDir = join(stateDir, "lanes");
   }
 
+  /** Writes a whole lane, whatever is on disk. To change a lane that exists, use `update`. */
   async write(lane: Lane): Promise<void> {
+    await this.locked(lane.key, () => this.put(lane));
+  }
+
+  /**
+   * Reads the lane again under its lock and writes what `change` makes of it, so nothing another
+   * process wrote in between is lost. Null when there is no such lane or `change` declines with null.
+   */
+  async update(key: string, change: (fresh: Lane) => Lane | null): Promise<Lane | null> {
+    return this.locked(key, async () => {
+      const fresh = await this.read(key);
+      const next = fresh && change(fresh);
+      if (next) await this.put(next);
+      return next;
+    });
+  }
+
+  private async locked<T>(key: string, work: () => Promise<T>): Promise<T> {
     await mkdir(this.lanesDir, { recursive: true });
+    const lock = join(this.lanesDir, `${key}.lock`);
+    const holder = `${hostname()} ${process.pid} ${Registry.writes++}`;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await writeFile(lock, holder, { flag: "wx" });
+        break;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      if (attempt >= LOCK_TRIES) throw new Error(`lane ${key} stays locked by ${lock}`);
+      if (!(await this.dropAbandoned(lock))) await this.tools.sleep(LOCK_WAIT_MS);
+    }
+    try {
+      return await work();
+    } finally {
+      if ((await readFile(lock, "utf8").catch(() => "")) === holder) await rm(lock, { force: true });
+    }
+  }
+
+  /** Removes the lock when its holder is gone; true when it is worth trying again at once. */
+  private async dropAbandoned(lock: string): Promise<boolean> {
+    let seen: string;
+    let ageMs: number;
+    try {
+      seen = await readFile(lock, "utf8");
+      ageMs = Date.now() - (await stat(lock)).mtimeMs;
+    } catch {
+      return true; // released meanwhile
+    }
+    const [host, pid] = seen.split(" ");
+    const dead = host === hostname() && pid !== undefined && !this.tools.alive(Number(pid));
+    if (!dead && ageMs < LOCK_STALE_MS) return false;
+    // Another waiter may have replaced the lock since it was read: move it aside, look, put a live one back.
+    const aside = `${lock}.${process.pid}.${Registry.writes++}`;
+    try {
+      await rename(lock, aside);
+    } catch {
+      return true;
+    }
+    const taken = await readFile(aside, "utf8").catch(() => seen);
+    if (taken !== seen) await writeFile(lock, taken, { flag: "wx" }).catch(() => undefined);
+    await rm(aside, { force: true });
+    return taken === seen;
+  }
+
+  private async put(lane: Lane): Promise<void> {
     const target = join(this.lanesDir, `${lane.key}.json`);
     const tmp = `${target}.${process.pid}.${Registry.writes++}.tmp`;
     await writeFile(tmp, JSON.stringify(lane, null, 2));

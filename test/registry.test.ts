@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 
 import { Registry, validKey, withStatus, type Lane } from "../src/registry.ts";
@@ -65,6 +66,55 @@ describe("Registry", () => {
     await registry.remove("gone");
     expect(await registry.read("gone")).toBeNull();
     await registry.remove("gone");
+  });
+});
+
+describe("Registry.update", () => {
+  const instant = { sleep: async () => {}, alive: () => true };
+
+  test("changes the lane as it is on disk now, and leaves no lock behind", async () => {
+    const registry = new Registry(state.config.stateDir);
+    await registry.write(lane("alpha"));
+    const written = await registry.update("alpha", (fresh) => ({ ...fresh, lastNudgeAt: 5 }));
+    expect(written?.lastNudgeAt).toBe(5);
+    expect((await registry.read("alpha"))?.lastNudgeAt).toBe(5);
+    expect(readdirSync(join(state.config.stateDir, "lanes"))).toEqual(["alpha.json"]);
+  });
+
+  test("returns null for an unknown lane and when the change declines", async () => {
+    const registry = new Registry(state.config.stateDir);
+    await registry.write(lane("alpha"));
+    expect(await registry.update("ghost", (fresh) => fresh)).toBeNull();
+    expect(await registry.update("alpha", () => null)).toBeNull();
+    expect(await registry.read("alpha")).toEqual(lane("alpha"));
+  });
+
+  test("updates from several registries at once are all kept", async () => {
+    await new Registry(state.config.stateDir).write(lane("alpha", { lastActivityAt: 0 }));
+    await Promise.all(
+      Array.from({ length: 20 }, () =>
+        new Registry(state.config.stateDir).update("alpha", (fresh) => ({
+          ...fresh,
+          lastActivityAt: fresh.lastActivityAt + 1,
+        })),
+      ),
+    );
+    expect((await new Registry(state.config.stateDir).read("alpha"))?.lastActivityAt).toBe(20);
+  });
+
+  test("a lock left by a dead process is taken over", async () => {
+    const registry = new Registry(state.config.stateDir, { ...instant, alive: () => false });
+    await registry.write(lane("alpha"));
+    writeFileSync(join(state.config.stateDir, "lanes", "alpha.lock"), `${hostname()} 4242 x`);
+    expect((await registry.update("alpha", (fresh) => ({ ...fresh, title: "new" })))?.title).toBe("new");
+  });
+
+  test("a lock that stays held is an error, not an unlocked write", async () => {
+    const registry = new Registry(state.config.stateDir, instant);
+    await registry.write(lane("alpha"));
+    writeFileSync(join(state.config.stateDir, "lanes", "alpha.lock"), `${hostname()} 4242 x`);
+    await expect(registry.update("alpha", (fresh) => ({ ...fresh, title: "new" }))).rejects.toThrow("locked");
+    expect((await registry.read("alpha"))?.title).toBe("Lane alpha");
   });
 });
 

@@ -73,8 +73,7 @@ export class Journal {
     await mkdir(this.lanesDir, { recursive: true });
     const entry: Report = { at: new Date(atMs).toISOString(), kind, text };
     await appendSynced(this.reportsPath(key), JSON.stringify(entry));
-    const lane = await this.registry.read(key);
-    if (lane) await this.registry.write({ ...lane, lastActivityAt: atMs });
+    await this.registry.update(key, (lane) => ({ ...lane, lastActivityAt: Math.max(lane.lastActivityAt, atMs) }));
     return `[REPORT] ${key} | ${kind} | ${text}`;
   }
 

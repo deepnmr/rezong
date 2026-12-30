@@ -96,6 +96,39 @@ describe("freshness", () => {
     expect((await deps.registry.read("alpha"))?.lastNudgeAt).toBeUndefined();
   });
 
+  test("a claim made while the nudge is being delivered is kept", async () => {
+    const { deps, world, clock } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane());
+    clock.advance(16 * MIN);
+    const claim = { at: new Date(clock.now()).toISOString(), evidence: "e" };
+    const run = fakeRunner(world);
+    deps.herdr = new Herdr(async (argv, options) => {
+      if (argv[2] === "prompt") await deps.registry.write(makeLane({ status: "done-claimed", claim }));
+      return run(argv, options);
+    });
+    await freshnessTick(deps);
+    const saved = await deps.registry.read("alpha");
+    expect(saved?.status).toBe("done-claimed");
+    expect(saved?.claim).toEqual(claim);
+    expect(saved?.lastNudgeAt).toBe(clock.now());
+  });
+
+  test("a lane closed after the sweep began is not called LOST", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "idle");
+    await deps.registry.write(makeLane({ key: "alpha" }));
+    await deps.registry.write(makeLane({ key: "beta", pane: "w:p2" }));
+    const list = deps.registry.list.bind(deps.registry);
+    deps.registry.list = async () => {
+      const lanes = await list();
+      await deps.registry.write(makeLane({ key: "beta", pane: "w:p2", status: "closed" }));
+      return lanes;
+    };
+    expect(await freshnessTick(deps)).toEqual([]);
+    expect((await deps.registry.read("beta"))?.status).toBe("closed");
+  });
+
   test("posts the latest report through the threadReply hook argv", async () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },

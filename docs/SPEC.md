@@ -84,12 +84,21 @@ type Lane = {
   objection?: { at: string; reason: string };
   lastActivityAt: number;                           // ms; set by launch, report, nudge delivery
   lastNudgeAt?: number; lastPostedReportAt?: number;
+  claimAnnounced?: boolean;                         // watch has announced the current claim
   history: { at: string; status: Lane["status"]; note?: string }[];
 };
 ```
 
-API: `write(lane)`, `read(key) -> Lane | null`, `list() -> Lane[]` (sorted by key), `remove(key)`
-(only used by tests). Status changes always append to `history`.
+API: `write(lane)` (whole lane, for a new one), `update(key, change) -> Lane | null`,
+`read(key) -> Lane | null`, `list() -> Lane[]` (sorted by key), `remove(key)` (only used by tests).
+Status changes always append to `history`.
+
+Several processes change lanes at once (the lane itself, `watch`, `freshness`, the lead). Every change to a
+registered lane goes through `update`: it takes `<stateDir>/lanes/<key>.lock` (created exclusively, holding
+host, pid and a counter), reads the lane again, applies the synchronous `change`, writes and unlocks; `change`
+returns null to leave the lane alone. A lock whose process is dead, or older than 10 s, is taken over; one
+that stays held for 15 s is an error. Nothing slow (prompts, signal checks, hooks) happens under the lock, so
+callers decide inside `change` on the fresh lane, never on a copy read earlier.
 
 ## Journals (`src/journal.ts`)
 
@@ -174,6 +183,9 @@ pane as a lane (status working, tab from the agent list when known) without star
   (if set, with `{thread}`, `{key}`, `{text}` = evidence), `tabClose`, status `closed`, print
   `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
   `SIGNAL FAIL ...`, set status `not-done`, exit 2. A lane with no live pane still verifies and closes.
+  The status is written `closed` before the hook and the tab. When the lane's status or claim changed while
+  its signals were being checked, a failure does not touch it, and the close of `watch` gives way:
+  `CLOSE_SKIPPED <key> ...`, exit 2, nothing sent to the lane.
 - `watch`: loop every 30 s (fake clock in tests): for each `done-claimed` lane older than
   `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
   prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal>`. Also prints

@@ -42,33 +42,39 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
   const panes = await herdr.panes();
   const lines: string[] = [];
 
-  for (const lane of await registry.list()) {
+  for (const { key } of await registry.list()) {
+    // Deliveries to the lanes before this one take seconds, so each lane is read when its turn comes.
+    const lane = await registry.read(key);
+    if (!lane) continue;
     if (lane.status !== "working" && lane.status !== "not-done") continue;
     if (config.ignorePanes.includes(lane.pane)) continue;
 
     const pane = panes.find((item) => item.paneId === lane.pane);
     if (!pane) {
       if (!lane.history.some((item) => item.note === LOST_NOTE)) {
-        await registry.write({
-          ...lane,
-          history: [...lane.history, { at: new Date(now).toISOString(), status: lane.status, note: LOST_NOTE }],
-        });
-        lines.push(`LOST ${lane.key}`);
+        const lost = await registry.update(key, (fresh) =>
+          fresh.status !== lane.status || fresh.pane !== lane.pane
+            ? null
+            : {
+                ...fresh,
+                history: [...fresh.history, { at: new Date(now).toISOString(), status: fresh.status, note: LOST_NOTE }],
+              },
+        );
+        if (lost) lines.push(`LOST ${lane.key}`);
       }
       continue;
     }
     if (config.workspaces.length > 0 && !config.workspaces.includes(pane.workspaceId)) continue;
 
     if (pane.agentStatus === "working") {
-      await registry.write({ ...lane, lastActivityAt: now });
+      await registry.update(key, (fresh) => ({ ...fresh, lastActivityAt: Math.max(fresh.lastActivityAt, now) }));
       continue;
     }
 
     const report = await journal.lastReport(lane.key);
     const reportAt = report ? Date.parse(report.at) : 0;
     const quiet = now - Math.max(lane.lastActivityAt, reportAt);
-    let next: Lane = lane;
-    let dirty = false;
+    const marks: Pick<Lane, "lastNudgeAt" | "lastPostedReportAt"> = {};
 
     if (quiet > nudgeMs && now - (lane.lastNudgeAt ?? 0) > nudgeMs) {
       const text =
@@ -76,8 +82,7 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
         `Report with: rezong report ${lane.key} --kind milestone --text "..."`;
       try {
         await herdr.prompt(lane.pane, text, PROMPT_TIMEOUT_MS);
-        next = { ...next, lastNudgeAt: now };
-        dirty = true;
+        marks.lastNudgeAt = now;
         lines.push(`NUDGED ${lane.key}`);
       } catch (error) {
         lines.push(`PROMPT_FAIL ${lane.pane} ${error instanceof Error ? error.message : String(error)}`);
@@ -89,18 +94,16 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
         if (config.hooks.threadReply) {
           await run(fill(config.hooks.threadReply, { thread: lane.thread ?? "", text: report.text }));
         }
-        next = { ...next, lastPostedReportAt: now };
-        dirty = true;
+        marks.lastPostedReportAt = now;
         lines.push(`POSTED ${lane.key}`);
       } else if (!report && now - (lane.lastPostedReportAt ?? 0) > postMs) {
         // At most one NO-REPORT per postAfterMin window: remember the check time.
-        next = { ...next, lastPostedReportAt: now };
-        dirty = true;
+        marks.lastPostedReportAt = now;
         lines.push(`NO-REPORT ${lane.key}`);
       }
     }
 
-    if (dirty) await registry.write(next);
+    if (Object.keys(marks).length > 0) await registry.update(key, (fresh) => ({ ...fresh, ...marks }));
   }
   return lines;
 };
