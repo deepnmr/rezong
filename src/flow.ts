@@ -5,6 +5,7 @@ import { Journal } from "./journal.ts";
 import { Registry, withStatus, type Lane } from "./registry.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
+import { laneWorktrees, removeWorktree, type Worktree } from "./worktrees.ts";
 
 export type FlowDeps = {
   config: RezongConfig;
@@ -98,7 +99,8 @@ type CloseResult = FlowResult & {
 
 /**
  * Re-verifies every done signal live; closes the lane when all hold, else marks it not-done.
- * `auto` is the close of `watch`: it gives way to an objection or a new claim made during the check.
+ * `auto` is the close of `watch`: it gives way to an objection or a new claim made during the check, and
+ * turns back a lane with unpushed work, which a close by hand only names.
  */
 export const closeLane = async (
   deps: FlowDeps,
@@ -142,6 +144,19 @@ export const closeLane = async (
   );
   if (results.some((result) => !result.ok)) return turnBack(lines, results, note);
 
+  const pushedCommits = results.flatMap((result) => result.head ?? []);
+  const trees = await laneWorktrees(deps.run, lane, pushedCommits);
+  const unpushed = trees.flatMap(({ path, problem }) => (problem !== undefined ? [{ path, problem }] : []));
+  lines.push(...unpushed.map(({ path, problem }) => `UNPUSHED ${key} ${path} -> ${problem}`));
+  if (options.auto === true && unpushed.length > 0) {
+    const checks = unpushed.map(({ path, problem }) => ({
+      signal: `unpushed work in ${path}`,
+      ok: false,
+      detail: problem,
+    }));
+    return turnBack(lines, [...results, ...checks], "unpushed work");
+  }
+
   // Closed first, tidied after: a second close or an objection arriving now finds the lane closed.
   const closed = await deps.registry.update(key, (fresh) =>
     fresh.status === "closed" || (options.auto === true && !unchanged(fresh))
@@ -156,9 +171,21 @@ export const closeLane = async (
   let tabCloseError: string | undefined;
   try {
     const panes = await deps.herdr.panes();
-    if (panes.some((pane) => pane.tabId === lane.tab)) await deps.herdr.tabClose(lane.tab);
+    if (wasAdopted(lane)) {
+      if (panes.some((pane) => pane.paneId === lane.pane)) await deps.herdr.paneClose(lane.pane);
+    } else if (panes.some((pane) => pane.tabId === lane.tab)) await deps.herdr.tabClose(lane.tab);
   } catch (error) {
     tabCloseError = String(error instanceof Error ? error.message : error);
+  }
+  for (const tree of trees) {
+    if (!tree.named || tree.problem !== undefined) continue;
+    const kept =
+      tabCloseError !== undefined
+        ? `its pane was not closed: ${tabCloseError}`
+        : ((await userOf(deps, lane, tree)) ?? (await removeWorktree(deps.run, tree)));
+    lines.push(
+      kept === undefined ? `WORKTREE_REMOVED ${key} ${tree.path}` : `WORKTREE_KEPT ${key} ${tree.path} -> ${kept}`,
+    );
   }
 
   const summary = {
@@ -169,6 +196,24 @@ export const closeLane = async (
   };
   lines.push(`CLOSED ${key} ${JSON.stringify(summary)}`);
   return { lines, code: 0, outcome: "closed", results };
+};
+
+/** An adopted lane was given a pane in a tab that may hold others, even the lead; only a launched one owns its tab. */
+const wasAdopted = (lane: Lane): boolean => lane.history[0]?.note === "adopted";
+
+/** Who besides the lane is still working in the tree. */
+const userOf = async (deps: FlowDeps, lane: Lane, tree: Worktree): Promise<string | undefined> => {
+  const inside = (cwd: string | undefined): boolean => cwd === tree.path || cwd?.startsWith(`${tree.path}/`) === true;
+  const other = (await deps.registry.list()).find(
+    (item) => item.key !== lane.key && item.status !== "closed" && inside(item.cwd),
+  );
+  if (other) return `the lane ${other.key} is working in it`;
+  try {
+    const agent = (await deps.herdr.agents()).find((pane) => pane.paneId !== lane.pane && inside(pane.cwd));
+    return agent && `the agent in ${agent.paneId} is working in it`;
+  } catch (error) {
+    return `herdr cannot be asked: ${error instanceof Error ? error.message : String(error)}`;
+  }
 };
 
 /** Runs `hooks.threadDone`; what went wrong, if anything. A hook that wants a thread needs a lane that has one. */

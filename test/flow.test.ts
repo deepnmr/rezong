@@ -4,7 +4,7 @@ import { claimDone, closeLane, objectDone, watchTick, type FlowDeps } from "../s
 import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
 import { Registry, type Lane } from "../src/registry.ts";
-import { fakeClock, fakeRunner, MERGE_SHA, newWorld, withState, type World } from "./fakes.ts";
+import { fakeClock, fakeRunner, HEAD_SHA, MERGE_SHA, newWorld, withState, type World } from "./fakes.ts";
 
 const START = Date.parse("2026-01-01T00:00:00.000Z");
 
@@ -244,6 +244,99 @@ describe("closeLane", () => {
     expect(result.lines).toEqual(["SIGNAL FAIL cmd bun test -> exit 1"]);
     expect(world.tabsClosed).toEqual([]);
     expect((await registry.read("alpha"))?.status).toBe("not-done");
+  });
+});
+
+describe("what a close takes with it", () => {
+  const adopted = [{ at: new Date(START).toISOString(), status: "working" as const, note: "adopted" }];
+
+  beforeEach(() => {
+    world.commands["true"] = 0;
+    world.panes.push(
+      { pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "pi" },
+      { pane_id: "w:p0", workspace_id: "w", tab_id: "w:t1", agent: "pi" },
+    );
+  });
+
+  test("an adopted lane loses only its pane, a launched one its tab", async () => {
+    await registry.write(lane("alpha", { history: adopted }));
+    expect((await closeLane(deps, "alpha")).code).toBe(0);
+    expect(world.tabsClosed).toEqual([]);
+    expect(world.panes.map((pane) => pane.pane_id)).toEqual(["w:p0"]);
+
+    await registry.write(lane("beta", { pane: "w:p0" }));
+    await closeLane(deps, "beta");
+    expect(world.tabsClosed).toEqual(["w:t1"]);
+  });
+
+  test("unpushed work stops the automatic close and goes back to the lane with its path", async () => {
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo", unpushed: 2 }] });
+    await registry.write(lane("alpha"));
+    await claimDone(deps, "alpha", "green");
+    clock.advance(6 * 60_000);
+    const lines = await watchTick(deps, clock.now());
+    expect(lines).toContain("UNPUSHED alpha /repo -> 2 commits on no remote");
+    expect(lines.at(-1)).toBe("LANE_NOT_DONE alpha unpushed work in /repo delivery=delivered");
+    expect(world.prompts[0]?.text).toContain("unpushed work in /repo -> 2 commits on no remote");
+    expect((await registry.read("alpha"))?.status).toBe("not-done");
+    expect(world.tabsClosed).toEqual([]);
+  });
+
+  test("a close by hand names unpushed work, closes, and keeps that folder", async () => {
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo" }, { path: "/wt/alpha", unpushed: 1 }] });
+    await registry.write(lane("alpha"));
+    const { lines, code } = await closeLane(deps, "alpha");
+    expect(code).toBe(0);
+    expect(lines).toContain("UNPUSHED alpha /wt/alpha -> 1 commit on no remote");
+    expect(world.treesRemoved).toEqual([]);
+  });
+
+  test("a merged pull request with a deleted branch closes on its own", async () => {
+    world.refs["acme/tool#1"] = "MERGED";
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo", unpushed: 2, head: HEAD_SHA }] });
+    await registry.write(lane("alpha", { done: "merged acme/tool#1" }));
+    await claimDone(deps, "alpha", "merged");
+    clock.advance(6 * 60_000);
+    expect((await watchTick(deps, clock.now())).at(-1)).toBe("LANE_CLOSED alpha");
+  });
+
+  test("the lane's own worktree goes after the tab, the main folder stays", async () => {
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo" }, { path: "/wt/alpha" }] });
+    await registry.write(lane("alpha", { cwd: "/wt/alpha" }));
+    const { lines } = await closeLane(deps, "alpha");
+    expect(lines).toContain("WORKTREE_REMOVED alpha /wt/alpha");
+    expect(world.treesRemoved).toEqual(["/wt/alpha"]);
+    const order = world.calls.map((argv) => argv.join(" "));
+    expect(order.findIndex((call) => call.includes("tab close"))).toBeLessThan(
+      order.findIndex((call) => call.includes("worktree remove")),
+    );
+  });
+
+  test("a worktree is kept while an agent or another open lane is in it, or its tab did not close", async () => {
+    const repo = { remotes: ["origin"], trees: [{ path: "/repo" }, { path: "/wt/alpha" }] };
+    world.repos.push(repo);
+    world.panes.push({ pane_id: "w:p5", workspace_id: "w", tab_id: "w:t5", agent: "pi", cwd: "/wt/alpha/src" });
+    await registry.write(lane("alpha"));
+    expect((await closeLane(deps, "alpha")).lines).toContain(
+      "WORKTREE_KEPT alpha /wt/alpha -> the agent in w:p5 is working in it",
+    );
+
+    world.panes = [];
+    await registry.write(lane("alpha"));
+    await registry.write(lane("beta", { cwd: "/wt/alpha" }));
+    expect((await closeLane(deps, "alpha")).lines).toContain(
+      "WORKTREE_KEPT alpha /wt/alpha -> the lane beta is working in it",
+    );
+
+    const run = fakeRunner(world);
+    deps.herdr = new Herdr(async () => ({ code: 1, out: "", err: "herdr is down" }));
+    deps.run = run;
+    await registry.write(lane("alpha"));
+    await registry.remove("beta");
+    const { lines, code } = await closeLane(deps, "alpha");
+    expect(code).toBe(0);
+    expect(lines.some((line) => line.startsWith("WORKTREE_KEPT alpha /wt/alpha -> its pane was not closed"))).toBe(true);
+    expect(world.treesRemoved).toEqual([]);
   });
 });
 

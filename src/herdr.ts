@@ -201,6 +201,10 @@ export class Herdr {
     await this.call(["tab", "close", tabId]);
   }
 
+  async paneClose(paneId: string): Promise<void> {
+    await this.call(["pane", "close", paneId]);
+  }
+
   /** The agent status of a pane, or undefined when the pane has no agent entry. */
   async agentStatus(paneId: string): Promise<string | undefined> {
     const agent = (await this.agents()).find((pane) => pane.paneId === paneId);

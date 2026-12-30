@@ -12,6 +12,7 @@ scratch against the herdr CLI and numaru session formats documented below.
 
 - Bun >= 1.5, TypeScript, no runtime dependencies.
 - External programs: `herdr` (sessions live in it), `gh` (merged/closed signals), `npm` (published signal),
+  `git` (unpushed work and worktrees at closing),
   `nmr` (the default agent). All invoked as argv arrays, never shell strings.
 - The runner never throws for a program it cannot start: 127 = missing, 126 = not runnable, 124 = stopped after
   its time limit together with everything it started.
@@ -62,7 +63,7 @@ A nonzero exit or unparsable output throws `HerdrError` with the argv and stderr
 - `prompt(paneId, text, timeoutMs)` -> `herdr agent prompt <id> <text> --wait --until idle --until working --until blocked --until done --timeout <ms>`; returns the observed state string, or `"unconfirmed"` on timeout (exit nonzero whose stderr mentions timeout), rethrows otherwise. This is the ONE delivery path for text to an agent. herdr refuses `agent prompt` with the error code `agent_not_ready`, before any input is sent, for agents it does not recognise as ready, which includes every numaru lane. Only on that code, and only while `agent list` shows a numaru agent as `idle`, `working` or `done` and `pane process-info` shows a foreground process group other than the shell's that holds `nmr`, the text (control characters and newlines turned into spaces) is typed with `herdr pane send-text`, followed after 400 ms and a repeat of both checks by `send-keys Enter`, and the status seen before typing is returned. In any other state (a shell would run the text, a `blocked` agent would take it as an answer) nothing is typed and the error is rethrown; if that state appears after typing, only `Enter` is withheld and a "not submitted" error is thrown.
 - `waitAgent(paneId, states, timeoutMs)` -> `herdr agent wait <id> --until s... --timeout ms` -> state or `"unconfirmed"`.
 - `sendKeys(paneId, keys)` -> `herdr pane send-keys <id> <keys>` (used for `escape` to stop a running turn after a verified pause, and for `Enter` in the fallback of `prompt`).
-- `tabClose(tabId)` -> `herdr tab close <id>`.
+- `tabClose(tabId)` -> `herdr tab close <id>`; `paneClose(paneId)` -> `herdr pane close <id>`.
 - `agentStatus(paneId)`: from `agents()`; `undefined` when the pane has no agent entry.
 
 Statuses herdr reports: `idle | working | blocked | done | unknown`. numaru reports idle/working/blocked
@@ -203,7 +204,8 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
 - `close <key> [--note TEXT]`: refuses a closed lane (`CLOSE_REFUSED <key> closed`, exit 1), else re-verifies
   every done signal live. All ok -> run `hooks.threadDone` (if set, with `{thread}`, `{key}`, `{text}` =
   evidence, at most 60 s; left out when it uses `{thread}` and the lane has none; a failure prints
-  `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close), `tabClose`, status `closed`, print
+  `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close), `tabClose` (an adopted lane:
+  `paneClose` of its own pane only, since its tab may hold others), status `closed`, print
   `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
   `SIGNAL FAIL ...`, set status `not-done`, exit 2. A lane with no live pane still verifies and closes.
   The status is written `closed` before the hook and the tab. When the lane's status or claim changed while
@@ -213,6 +215,22 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
   prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal> delivery=<outcome>`. Also prints
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence=<JSON string>` once when a new claim appears.
+
+## Worktrees (`src/worktrees.ts`)
+
+After the done signals hold, `close` and `watch` look at the git folders the lane worked in: the linked worktrees
+of the repository at the lane's `cwd` that carry its name (folder `<key>`, branch `<key>` or `.../<key>`), or, when
+there is none, the worktree the `cwd` itself is in. No repository, no such folder or no git means nothing to check.
+
+- Unpushed work is a changed tracked file, or a commit of `HEAD` that no remote-tracking branch has. The head of a
+  pull request that a `merged` signal just confirmed counts as pushed (its branch is often deleted), and a
+  repository without remotes has no unpushed commits. A git that cannot answer counts as unpushed work.
+- Each one prints `UNPUSHED <key> <path> -> <reason>`. `watch` then does not close: status `not-done`, the lane is
+  prompted with path and reason, `LANE_NOT_DONE <key> unpushed work in <path> ...`. `close`, called by hand, goes on.
+- After the tab is closed, worktrees that carry the lane's name and have no unpushed work are removed with
+  `git worktree remove`, never with force (git itself refuses when untracked files are left), and never the main
+  folder: `WORKTREE_REMOVED <key> <path>`. Branches stay. `WORKTREE_KEPT <key> <path> -> <reason>` when git refuses,
+  the tab did not close, or another open lane or agent is in the folder.
 
 ## Pause (`src/pause.ts`)
 
@@ -283,13 +301,13 @@ then `sendKeys escape` once to stop a running turn. Confirmed resume: restore `p
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+(`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
 `INBOUND`, `[REPORT]`, `PAUSED`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 
 ## Tests
 
-`test/fakes.ts` provides `fakeRunner(world)` (answers herdr/gh/npm/sh argv from an in-memory world and
+`test/fakes.ts` provides `fakeRunner(world)` (answers herdr/gh/npm/git and other argv from an in-memory world and
 records every call), `fakeClock`, `fakeFetch(routes)`, `withState()` (temp state dir). No test touches
 the network, the real herdr, or a real home directory. CLI-level tests spawn `src/cli.ts` with
 `REZONG_CONFIG`/`REZONG_STATE_DIR` pinned to the temp dir.

@@ -94,6 +94,11 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
   for each claim older than `closeAfterMin`, verifies - ok -> close and `LANE_CLOSED <key>`,
   fail -> status `not-done`, lane prompted with the failing signals,
   `LANE_NOT_DONE <key> <signal> delivery=<outcome>`.
+- Unpushed work (changed tracked files, commits on no remote) in the lane's git folder prints
+  `UNPUSHED <key> <path> -> <reason>`. `watch` sends the lane back to push it; `rezong close`
+  closes anyway, so read that line first. When the changes are not the lane's, close by hand.
+- A closed lane takes its tab with it, an adopted one only its own pane. Git worktrees named
+  after the lane are removed when clean (`WORKTREE_REMOVED`), else kept (`WORKTREE_KEPT ...`).
 
 ## Pause and resume
 

@@ -15,6 +15,17 @@ export type FakePane = {
   terminal_title?: string;
 };
 
+export type FakeTree = {
+  path: string;
+  branch?: string;
+  /** What `git status --porcelain` prints for tracked files. */
+  changes?: string;
+  /** Commits no remote-tracking branch has. */
+  unpushed?: number;
+  /** The checked-out commit; excluding it from a rev-list leaves nothing. */
+  head?: string;
+};
+
 export type World = {
   panes: FakePane[];
   /** Per pane, the screens each `pane read` returns in order; the last one repeats. */
@@ -33,6 +44,10 @@ export type World = {
   prompts: { pane: string; text: string }[];
   tabsCreated: { workspace?: string; cwd?: string; label?: string; env: string[] }[];
   tabsClosed: string[];
+  panesClosed: string[];
+  /** Git repositories; the first tree of each is its main one. */
+  repos: { remotes: string[]; trees: FakeTree[] }[];
+  treesRemoved: string[];
   runs: { pane: string; command: string }[];
   keys: { pane: string; keys: string }[];
   /** gh pr/issue state by "owner/repo#n": "MERGED" | "OPEN" | "CLOSED". */
@@ -64,6 +79,9 @@ export const newWorld = (): World => ({
   prompts: [],
   tabsCreated: [],
   tabsClosed: [],
+  panesClosed: [],
+  repos: [],
+  treesRemoved: [],
   runs: [],
   keys: [],
   refs: {},
@@ -86,6 +104,35 @@ const screenOf = (world: World, pane: string): string => {
   const list = world.screens[pane];
   if (!list || list.length === 0) return "";
   return list.length > 1 ? (list.shift() as string) : (list[0] as string);
+};
+
+const fakeGit = (world: World, dir: string, args: readonly string[]): ExecResult => {
+  const said = (out: string): ExecResult => ({ code: 0, out, err: "" });
+  const fatal = (message: string): ExecResult => ({ code: 128, out: "", err: `fatal: ${message}\n` });
+  const holds = (tree: FakeTree): boolean => dir === tree.path || dir.startsWith(`${tree.path}/`);
+  const repo = world.repos.find((item) => item.trees.some(holds));
+  const tree = repo?.trees.filter(holds).sort((left, right) => right.path.length - left.path.length)[0];
+  if (!repo || !tree) return fatal("not a git repository (or any of the parent directories): .git");
+  const command = args.slice(0, 2).join(" ");
+  if (command === "worktree list") {
+    const blocks = repo.trees.map(
+      ({ path, branch }) => `worktree ${path}\nHEAD ${"c".repeat(40)}\n${branch ? `branch refs/heads/${branch}` : "detached"}\n`,
+    );
+    return said(`${blocks.join("\n")}\n`);
+  }
+  if (command === "worktree remove") {
+    const target = repo.trees.find((item) => item.path === args[2]);
+    if (!target || target.changes) return fatal(`'${args[2]}' contains modified or untracked files`);
+    repo.trees = repo.trees.filter((item) => item !== target);
+    world.treesRemoved.push(target.path);
+    return said("");
+  }
+  if (command === "rev-parse --show-toplevel") return said(`${tree.path}\n`);
+  if (args[0] === "status") return said(tree.changes ?? "");
+  if (args[0] === "remote") return said(repo.remotes.map((name) => `${name}\n`).join(""));
+  if (args[0] === "cat-file") return args[2] === `${tree.head}^{commit}` ? said("") : fatal("Not a valid object name");
+  if (args[0] === "rev-list") return said(`${tree.head && args.includes(tree.head) ? 0 : (tree.unpushed ?? 0)}\n`);
+  return fatal(`fake git: unknown ${args.join(" ")}`);
 };
 
 export const fakeRunner = (world: World): Runner => {
@@ -124,6 +171,12 @@ export const fakeRunner = (world: World): Runner => {
         const tab = argv[3] ?? "";
         world.tabsClosed.push(tab);
         world.panes = world.panes.filter((pane) => pane.tab_id !== tab);
+        return ok({});
+      }
+      if (a === "pane" && b === "close") {
+        const pane = argv[3] ?? "";
+        world.panesClosed.push(pane);
+        world.panes = world.panes.filter((item) => item.pane_id !== pane);
         return ok({});
       }
       if (a === "pane" && b === "run") {
@@ -171,6 +224,7 @@ export const fakeRunner = (world: World): Runner => {
       const mergeCommit = state === "MERGED" && world.mergeCommit !== null ? { oid: world.mergeCommit } : null;
       return { code: 0, out: JSON.stringify({ state, mergeCommit, headRefOid: world.headCommit }), err: "" };
     }
+    if (program === "git") return fakeGit(world, flag(argv, "-C") ?? "", argv.slice(argv.indexOf("-C") + 2));
     if (program === "npm") {
       const version = world.published[argv[2] ?? ""];
       return version ? { code: 0, out: `${version}\n`, err: "" } : { code: 1, out: "", err: "E404" };

@@ -296,6 +296,17 @@ describe("errors", () => {
   });
 });
 
+test("paneClose() closes that pane and leaves its neighbour in the tab", async () => {
+  const { world, herdr } = setup();
+  world.panes.push(
+    { pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1" },
+    { pane_id: "w:p2", workspace_id: "w", tab_id: "w:t1" },
+  );
+  await herdr.paneClose("w:p2");
+  expect(world.calls).toEqual([["herdr", "pane", "close", "w:p2"]]);
+  expect(world.panes.map((pane) => pane.pane_id)).toEqual(["w:p1"]);
+});
+
 describe("tabClose", () => {
   test("closes the tab and removes its pane from the world", async () => {
     const { world, herdr } = setup();
