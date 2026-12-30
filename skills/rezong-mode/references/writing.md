@@ -13,23 +13,24 @@ Put one state word in front of the thread's name, in the owner's language:
 | `Done:` | the lane closed on its done signals |
 | `Stopped:` | the owner called it off |
 
-Change the word when the state changes, not with every report. `rezong` cannot rename, close or open
-threads yet. Do it in the messenger's own way if you have access to it; otherwise begin the thread's status
-message with the word and keep editing that message. Slack threads have no name, so there it is always the
-status message, the first reply in the thread.
+Change the word when the state changes, not with every report:
+`rezong thread <telegram|discord> rename --to CHAT --thread REF --name "Working: <title>"`. Slack threads have no
+name: there, begin the thread's status message, its first reply, with the word and keep editing that message.
 
-- **Finished**: write the result as the last message, set `Done:`, then close the thread (a Telegram topic or
-  a Discord thread can be closed; in Slack nothing needs doing). Close only after `LANE_CLOSED`, never on the
-  claim.
-- **New message in a closed thread**: open it again, set `Working:`, and continue the lane with
-  `rezong reopen` (lanes.md, "Follow-up work").
+- **Finished**: write the result as the last message, set `Done:`, then close the thread with
+  `rezong thread <platform> close --to CHAT --thread REF` (in Slack nothing needs doing). Close only after
+  `LANE_CLOSED`, never on the claim.
+- **New message in a closed thread**: open it again (`rezong thread <platform> reopen ...`), set `Working:`, and
+  continue the lane with `rezong reopen <key>` (lanes.md, "Follow-up work"): the first is the thread, the second
+  the lane.
 
 ## Finished files go where the owner looks
 
 A finished file (report, picture, build) goes straight into the main channel, with one line saying what it is
-and which thread it belongs to. Drafts and intermediate files stay in the thread. `rezong send` sends text
-only: without another way to upload, give a link the owner can open from a phone. A path on this computer is
-not a delivery.
+and which thread it belongs to. Drafts and intermediate files stay in the thread. On Slack
+`rezong send slack --to CHANNEL_ID --file PATH --text "..."` uploads it. On Telegram and Discord `rezong send`
+sends text only: without another way to upload, give a link the owner can open from a phone. A path on this
+computer is not a delivery.
 
 ## Results first
 

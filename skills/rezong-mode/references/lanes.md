@@ -81,7 +81,8 @@ More work for a job that already had a lane goes to that lane, which still knows
   to `<stateDir>/lanes/<key>.reopen.md` with a fresh footer. `--dry-run` shows it first.
 - `rezong sync --all` lists closed lanes with thread and session: find the lane by its thread.
 - When `reopen` is refused because the session is not on record or its file is gone, launch a new
-  lane under a new key and put what the old one did into the brief.
+  lane under a new key and put what the old one did into the brief. When it is refused because the
+  lane's folder is gone (a clean worktree goes with the close), make that worktree again first.
 
 ## Reporting and checkpoints
 
@@ -126,7 +127,7 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
   closes anyway, so read that line first. When the changes are not the lane's, close by hand.
 - `TICK_FAIL <command> <error>` (any looping command) and `LANE_CHECK_FAIL <key> <error>` mean
   a check could not be made; the loop goes on. Fix the cause, do not restart the loop.
-- A closed lane takes its tab with it, an adopted one only its own pane. Git worktrees named
+- A closed lane takes its tab with it, an adopted one only its own pane (after a `reopen` it has a tab of its own). Git worktrees named
   after the lane are removed when clean (`WORKTREE_REMOVED`), else kept (`WORKTREE_KEPT ...`).
 
 ## Pause and resume

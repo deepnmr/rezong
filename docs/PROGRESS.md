@@ -17,8 +17,8 @@
 
 - 지원 런타임: herdr 전용(누마루가 herdr에 상태를 직접 보고). hc·omo-host 없음.
 - 포함: launch/adopt/reopen/tell/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
-  freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord),
-  inbound telegram, transcribe 훅.
+  freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord, 파일은 slack),
+  react, thread(telegram/discord), inbound telegram, transcribe 훅.
 - 미포함(로드맵): lessons, memory 노트, verify-pr, slack inbound/presence, discord presence(온라인 표시 유지), supervision 예산,
   리드 하니스(up/duty/backlog/merge 게이트), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
 - 전달 경로 단순화: 텍스트 전달은 `herdr agent prompt --wait` 한 가지(화면 diff 재전송 없음).

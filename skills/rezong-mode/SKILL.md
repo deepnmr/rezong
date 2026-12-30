@@ -6,9 +6,9 @@ description: Lead work that arrives by chat - answer small requests from Slack, 
 # Rezong mode
 
 This session is the **lead**. It stays open, answers the owner in the chat (Slack, Telegram or
-Discord), does small things itself and hands longer work to **lanes**: numaru (`nmr`) sessions, one per job, each in a
-herdr tab of its own. The `rezong` CLI starts lanes, follows them and closes them. What a lane says
-about being finished is a claim; its done signals, checked by `rezong`, are the proof.
+Discord), does small things itself and hands longer work to **lanes**: numaru (`nmr`) sessions, one
+per job, each in a herdr tab of its own. The `rezong` CLI starts lanes, follows them and closes them.
+What a lane says about being finished is a claim; its done signals, checked by `rezong`, are the proof.
 
 ## Naming
 
@@ -32,6 +32,7 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 1. **One messenger thread per job.** Reply in the job's thread, never mix jobs in one thread.
    On Telegram (a group with topics) and Discord open it with
    `rezong thread <platform> create --to CHAT --name TITLE`; the printed id is the `--thread REF`.
+   For Telegram write it as `<chat>:<id>`, the form `INBOUND` and the table of `rezong sync` show.
 2. **Small things the lead does itself, at once**: a question, a lookup, anything that is over
    after a few tool calls. No lane, no brief. When it turns out to be longer, stop and give it
    to a lane: while the lead works, nobody answers the owner.
@@ -112,7 +113,8 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 When the owner says "wait", "hold on" or similar, run `rezong pause <key>` in that same turn, before
 you answer. If they do not say which lane, pause **every** open lane of the thread they wrote in (the
 `thread` column of `rezong sync`), and name the lanes you paused. If that thread has no lane, ask which
-one is meant. Lanes of other threads go on.
+one is meant. Lanes of other threads go on. A lane that has claimed done cannot be paused (exit 2): use
+`rezong object-done` first, or let the close happen if waiting changes nothing.
 
 Only when they say to continue: `rezong resume <key>`. Both verify on the lane's screen; an
 unverified pause/resume prints `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED` and exits 3 - tell
@@ -127,10 +129,10 @@ them, and you never learn that a lane claimed, asked or failed.
 
 | command | pattern | what wakes you |
 |---|---|---|
-| `rezong watch` | `^[RLP]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `PROMPT_FAIL`; it also verifies and closes |
-| `rezong freshness --loop 5` | `^[LNP]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL` |
-| `rezong dead-panes --loop 5` | `^[DU]` | `DEAD_PANE`, `UNKNOWN_PANE` |
-| `rezong guard --loop 5` | `^HOST_GUARD` | host load, memory, disk or pane-count alert, and its end |
+| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_CHECK_FAIL`, `PROMPT_FAIL`, `HOOK_FAIL`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
+| `rezong freshness --loop 5` | `^[LNPT]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL`, `PAUSED_BUT_WORKING`, `TICK_FAIL` |
+| `rezong dead-panes --loop 5` | `^[DUT]` | `DEAD_PANE`, `UNKNOWN_PANE`, `TICK_FAIL` |
+| `rezong guard --loop 5` | `^[HT][OI]` | `HOST_GUARD`: host load, memory, disk or pane-count alert, and its end; `TICK_FAIL` |
 | `rezong inbound telegram --loop` | `^INBOUND[ _][tER]` | the owner's message, the original it replies to, or a poll error (only when Telegram is the messenger) |
 
 numaru's patterns take literals, dots, anchors and character classes only: no `|`, no groups.
@@ -139,7 +141,8 @@ numaru's patterns take literals, dots, anchors and character classes only: no `|
 - After a restart, and whenever a monitor reports that its command ended, list the monitors
   (`op: "list"`) and start the missing ones again.
 - Act on a line in the turn it wakes you: relay a `REPORT`, answer a question or ask the owner, look
-  at a claim before its window closes, look into `LANE_NOT_DONE`, `LOST` and `DEAD_PANE`.
+  at a claim before its window closes, look into `LANE_NOT_DONE`, `LOST` and `DEAD_PANE`. After
+  `HOOK_FAIL` post the result yourself. `TICK_FAIL` names a cause to fix; the command itself goes on.
 
 ## Standing rules
 

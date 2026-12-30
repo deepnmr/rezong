@@ -248,6 +248,7 @@ A failing `ps` or `process-info` only means no answer from steps 1 and 4.
 Every text sent to a lane has an outcome (`src/delivery.ts`), printed as `delivery=<outcome>` at the end of the
 line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent state before the timeout) or
 `failed` (not sent; a `PROMPT_FAIL <pane> <error>` line says why). A failed delivery never undoes the change.
+`tell`, `pause` and `resume` are about the delivery itself and say it with their own lines and exit 3.
 
 - `claim-done [<key>] --evidence TEXT`: sets `claim` and status `done-claimed`, prints
   `CLAIMED <key> <at> closes=<time>`, where the time is `closeAfterMin` after this claim. A claim made from another
@@ -427,10 +428,12 @@ API error string. Errors never show the bot token of a Telegram address.
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
-`NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
-`INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`,
-`CLOSED_LANES`, `SESSION_CHANGED`, `SESSION_SAVED`, `UNREGISTERED`).
+(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
+`UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+`POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
+`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`,
+`PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,
+`SESSION_SAVED`, `UNREGISTERED`).
 
 ## Tests
 

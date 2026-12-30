@@ -14,12 +14,13 @@ const patterns = async (): Promise<Record<string, string>> => {
 describe("the monitors the lead starts", () => {
   const cases: Record<string, { wakes: string[]; silent: string[] }> = {
     watch: {
-      wakes: ["REPORT a | question | q", "LANE_DONE_CLAIMED a", "LANE_CLOSED a", "LANE_NOT_DONE a s", "PROMPT_FAIL w:p1 e"],
+      wakes: ["REPORT a | question | q", "LANE_DONE_CLAIMED a", "LANE_CLOSED a", "LANE_NOT_DONE a s", "PROMPT_FAIL w:p1 e",
+        "HOOK_FAIL a threadDone exit 1", "LANE_CHECK_FAIL a e", "TICK_FAIL watch e", "WORKTREE_KEPT a /w -> e"],
       silent: ["SIGNAL OK cmd true -> exit 0", "CLOSED a {}"],
     },
-    freshness: { wakes: ["LOST a", "NO-REPORT a", "PROMPT_FAIL w:p1 e", "POST_FAIL a e", "NUDGED a"], silent: [] },
-    "dead-panes": { wakes: ["DEAD_PANE w:p1", "UNKNOWN_PANE w:p1"], silent: [] },
-    guard: { wakes: ["HOST_GUARD ALERT load1 200>150", "HOST_GUARD CLEAR"], silent: ["COMPUTE_BUSY", "COMPUTE_READY"] },
+    freshness: { wakes: ["LOST a", "NO-REPORT a", "PROMPT_FAIL w:p1 e", "POST_FAIL a e", "NUDGED a", "PAUSED_BUT_WORKING a pane=w:p1", "TICK_FAIL freshness e"], silent: [] },
+    "dead-panes": { wakes: ["DEAD_PANE w:p1", "UNKNOWN_PANE w:p1", "TICK_FAIL dead-panes e"], silent: [] },
+    guard: { wakes: ["HOST_GUARD ALERT load1 200>150", "HOST_GUARD CLEAR", "TICK_FAIL guard e"], silent: ["COMPUTE_BUSY", "COMPUTE_READY"] },
     inbound: {
       wakes: ["INBOUND_REPLY telegram mid=2 reply=1 from=7 | \"a\"", 'INBOUND telegram mid=2 thread=1 reply=1 | "hi"', "INBOUND_ERROR telegram: x"],
       silent: ["INBOUND_SKIP from 1 is not owner"],
@@ -41,7 +42,7 @@ describe("the monitors the lead starts", () => {
   });
 
   test("setup starts them inside the lead session with the same patterns", async () => {
-    const section = (await read("references", "setup.md")).split("## 6.")[1] ?? "";
+    const section = (await read("references", "setup.md")).split("## 7.")[1] ?? "";
     expect(section).not.toContain("# pane");
     for (const pattern of Object.values(await patterns())) expect(section).toContain(`pattern="${pattern}"`);
   });

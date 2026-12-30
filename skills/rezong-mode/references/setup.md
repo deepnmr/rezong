@@ -102,10 +102,10 @@ Key by key (defaults in parentheses):
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. A typical `threadReply`:
   `["rezong", "send", "telegram", "--to", "<chat id>", "--text={text}", "--thread={thread}", "--literal"]`
-  (the `=` keeps a text that starts with dashes in one piece, and `--literal` lets a report that quotes `$(` through, which `send`
-  otherwise refuses). Give lanes the `thread=` value of the
-  `INBOUND` line as it stands, `<chat>:<topic>` or `<chat>`: `send telegram` takes both, answers in
-  the chat the ref names, and treats an empty thread as none. For a private chat `--to` must be that
+  (the `=` keeps a text that starts with dashes in one piece; `--literal` lets a report that quotes
+  `$(` through, which `send` refuses otherwise). Give lanes the `thread=` value of the `INBOUND` line
+  as it stands, `<chat>:<topic>` or `<chat>`: `send telegram` takes both, answers in the chat the ref
+  names, and treats an empty thread as none. For a private chat `--to` must be that
   chat's id. `freshness` posts only when the hook and the lane's thread are both set.
   Local paths and pane ids in `{text}` arrive as `[path]` and `[pane]`; `rezong send` itself sends
   your text as it is.
@@ -146,7 +146,8 @@ did land in a chat is revoked and made anew.
 2. The owner writes any message to the new bot; a bot cannot begin a conversation.
 3. `REZONG_TELEGRAM_OWNER_ID` is the owner's numeric id (`message.from.id` in the bot's `getUpdates` answer).
    Read it before `inbound` runs, and check the name beside it: this id decides who gives orders.
-4. For one topic per job: a group with topics switched on, the bot in it, `REZONG_TELEGRAM_GROUP_ID` set. In a
+4. For one topic per job: a group with topics switched on, the bot in it with the right to manage topics (for
+   `rezong thread`), `REZONG_TELEGRAM_GROUP_ID` set. In a
    group a bot sees only commands and replies to itself, until `/setprivacy` in BotFather is turned off (then
    take the bot out of the group and add it again) or the bot is an admin.
 
@@ -166,9 +167,9 @@ Recommend the bot token unless the owner needs something only the other can do. 
 look at Slack's current page before you name a number.
 
 - Bot token: api.slack.com/apps, "Create New App", "From scratch"; under "OAuth & Permissions" add the bot scope
-  `chat:write`; install to the workspace; the "Bot User OAuth Token" is `REZONG_SLACK_TOKEN`. Then invite the bot
+  `chat:write`, plus `reactions:write` for `react` and `files:write` for `send --file`; install to the workspace; the "Bot User OAuth Token" is `REZONG_SLACK_TOKEN`. Then invite the bot
   into the channel (`/invite @name`).
-- User token: the same app with `chat:write` under the *user* scopes; the "User OAuth Token" is
+- User token: the same app with these scopes under the *user* scopes; the "User OAuth Token" is
   `REZONG_SLACK_TOKEN`. `REZONG_SLACK_COOKIE` is needed only for a token taken from a browser session, which
   carries the person's whole login: do not suggest it.
 
@@ -176,8 +177,9 @@ look at Slack's current page before you name a number.
 
 1. discord.com/developers/applications, "New Application" with the name from question 1; under "Bot" create the
    token: `REZONG_DISCORD_TOKEN`.
-2. Under "OAuth2" make an invite link with the scope `bot` and the permissions to view channels, send messages
-   and send messages in threads, no more. The owner opens it and picks the server.
+2. Under "OAuth2" make an invite link with the scope `bot` and the permissions to view channels, send messages,
+   send messages in threads, create public threads, manage threads (`rezong thread`), add reactions and read the
+   message history (`rezong react`), no more. The owner opens it and picks the server.
 3. `--to` takes the channel id (Developer Mode on, right click, "Copy Channel ID"). The bot is not shown as
    online: `rezong` sends over HTTP and keeps no connection open.
 
@@ -195,7 +197,7 @@ rezong send telegram --to <chat id> --text "..."    # or slack / discord; prints
 
 One short message in the owner's language: your name, that you listen here (only if you really do), and one
 example of what to send. Setup of the messenger is finished when the owner has seen it **and** you have read
-their answer; `SENT` alone proves only the one direction. Put the same command into `hooks.threadReply`.
+their answer; `SENT` alone proves only the one direction. Now set `hooks.threadReply` as shown in step 3.
 
 ## 6. Load the numaru layer
 
@@ -215,10 +217,10 @@ From the lead session itself, so that their lines wake the lead. In numaru call 
 once per row:
 
 ```
-monitor op="command" title="rezong watch"      command="rezong watch"                   pattern="^[RLP]"
-monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNP]"
-monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DU]"
-monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^HOST_GUARD"
+monitor op="command" title="rezong watch"      command="rezong watch"                   pattern="^[RLPHTW]"
+monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNPT]"
+monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DUT]"
+monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^[HT][OI]"
 monitor op="command" title="rezong inbound"    command="rezong inbound telegram --loop" pattern="^INBOUND[ _][tER]"
 ```
 
@@ -251,4 +253,4 @@ Work may already be running on this host. Look, touch nothing yet:
 
    Adopting starts nothing and tells the agent nothing. Let it know with `rezong tell <key> --text "..."` how to
    report and claim (`rezong report <key> ...`, `rezong claim-done <key> --evidence ...`). When its job is done,
-   `close` closes the pane's whole tab: adopt only panes that have a tab to themselves.
+   `close` closes only the adopted pane; other panes of its tab stay.
