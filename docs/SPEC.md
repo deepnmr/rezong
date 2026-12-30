@@ -42,7 +42,7 @@ scratch against the herdr CLI and numaru session formats documented below.
 | closeAfterMin | `5` | minutes between a done claim and the automatic close in `watch` |
 | heavySlots | `2` | concurrent `heavy` jobs |
 | heavyMaxLoad | `80` | no new heavy job above this 1-minute load |
-| deadPanePatterns | `["has stopped","no suitable jobs"]` | screen substrings that mark a dead agent pane |
+| deadPanePatterns | `["has stopped","no suitable jobs"]` | screen substrings that mark a dead agent pane, in any letter case |
 | guard | `{loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20}` | host thresholds |
 | hooks | `{}` | `threadReply`, `threadDone`, `transcribe`: argv templates with `{thread}`, `{text}`, `{key}`, `{file}` |
 
@@ -281,8 +281,13 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
   - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,
     once per pause (counted in the lane's `pausedWork`); it stays paused and nothing is sent to it.
   - a lane whose pane is gone prints `LOST <key>` (once; recorded in history).
-- `dead-panes [--loop MIN]`: agent panes (from `agents()`) whose status is `unknown` or missing and
-  whose screen tail matches any `deadPanePatterns` on two consecutive ticks -> `DEAD_PANE <pane>`.
+- `dead-panes [--loop MIN]`: every pane of `panes()` except `leadPane`, `ignorePanes` and foreign
+  `workspaces`, whose status (from `agents()`, else from the pane list) is `unknown` or missing. The last
+  5 lines of its screen contain any of `deadPanePatterns`, in any letter case, and are the same on two
+  consecutive ticks -> `DEAD_PANE <pane>`, at most once an hour per pane. No pattern on three consecutive
+  ticks -> `UNKNOWN_PANE <pane>`, once until the pane gets a status. A plain shell counts as unknown too:
+  put panes that shall stay quiet into `ignorePanes`. The sightings live in the process, so a call
+  without `--loop` prints nothing.
 - `guard [--loop MIN]`: samples load1 (`os.loadavg`), memory free % (darwin: `memory_pressure
   -Q`-style via `vm_stat` fallback to os.freemem/totalmem; linux: `/proc/meminfo` MemAvailable),
   disk free GB (`df -k <stateDir>`), agent pane count. Prints `HOST_GUARD ALERT <reasons>` when any
@@ -333,7 +338,7 @@ exit 3. Freshness neither nudges nor posts for paused lanes.
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`, `POST_FAIL`,
-`NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
+`NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
 `INBOUND`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 
 ## Tests

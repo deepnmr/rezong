@@ -17,7 +17,7 @@ import { runTicks } from "./loop.ts";
 import { Discord } from "./messenger/discord.ts";
 import { Slack } from "./messenger/slack.ts";
 import { inboundLoop, Telegram, telegramTarget, type TgGate } from "./messenger/telegram.ts";
-import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps } from "./monitors.ts";
+import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
@@ -71,7 +71,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   sync: { usage: "sync", desc: "print the lane table and registry/herdr drift" },
   boot: { usage: "boot", desc: "read-only state summary after a restart" },
   freshness: { usage: "freshness [--loop MIN]", desc: "nudge quiet lanes and post their reports" },
-  "dead-panes": { usage: "dead-panes [--loop MIN]", desc: "report agent panes that look dead twice in a row" },
+  "dead-panes": { usage: "dead-panes [--loop MIN]", desc: "report panes that look dead twice in a row, and panes nobody can identify" },
   guard: { usage: "guard [--loop MIN]", desc: "watch host load, memory, disk and pane count" },
   "can-launch": { usage: "can-launch", desc: "exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds" },
   heavy: {
@@ -420,7 +420,7 @@ const main = async (argv: string[]): Promise<number> => {
 
     case "dead-panes": {
       const { values } = parseArgs({ args: rest, options: { loop: { type: "string" } }, allowPositionals: true });
-      const sightings = new Map<string, number>();
+      const sightings = new Map<string, PaneSighting>();
       await loopMinutes(values.loop, () => deadPanesTick(monitorDeps, sightings));
       return 0;
     }

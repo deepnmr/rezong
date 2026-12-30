@@ -86,7 +86,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `sync` | print the lane table and registry/herdr drift |
 | `boot` | read-only state summary after a restart |
 | `freshness` | nudge quiet lanes and post their reports |
-| `dead-panes` | report agent panes that look dead twice in a row |
+| `dead-panes` | report panes that look dead twice in a row, and panes nobody can identify |
 | `guard` | watch host load, memory, disk and pane count |
 | `can-launch` | exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds |
 | `heavy` | run a command under the heavy slot/load gate |

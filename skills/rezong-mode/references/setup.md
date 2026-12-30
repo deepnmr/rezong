@@ -66,7 +66,8 @@ Key by key (defaults in parentheses):
   placement to herdr. Fill with your real workspace id.
 - `workspaces` (`[]`): restrict sweeps (`sync`, `freshness`, `dead-panes`) to these
   workspace ids; empty means all.
-- `ignorePanes` (`[]`): pane ids the sweeps never touch.
+- `ignorePanes` (`[]`): pane ids the sweeps never touch; put your own plain shells here, or
+  `dead-panes` names each of them once as `UNKNOWN_PANE`.
 - `leadPane` (`""`): the lead's own pane id; lanes are told to report here. Set it - find
   it with `herdr pane list` from inside the lead.
 - `defaultCwd` (home): where lanes start when `launch --cwd` is not given.
@@ -84,7 +85,7 @@ Key by key (defaults in parentheses):
 - `heavySlots` (`2`) / `heavyMaxLoad` (`80`): concurrent `heavy` jobs and the 1-minute load
   above which no new one starts.
 - `deadPanePatterns` (`["has stopped","no suitable jobs"]`): screen substrings that mark a
-  dead agent pane for `dead-panes`.
+  dead agent pane for `dead-panes`, in any letter case.
 - `guard` (`loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20`):
   host thresholds for `guard` and `can-launch`.
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{text}`) posts a lane

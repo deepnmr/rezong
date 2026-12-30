@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
-import { canLaunch, deadPanesTick, freshnessTick, guardTick, type HostSample, type MonitorDeps } from "../src/monitors.ts";
+import { canLaunch, deadPanesTick, freshnessTick, guardTick, type HostSample, type MonitorDeps, type PaneSighting } from "../src/monitors.ts";
 import { Registry, type Lane } from "../src/registry.ts";
 import type { RezongConfig } from "../src/config.ts";
 import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
@@ -346,32 +346,109 @@ describe("freshness", () => {
 });
 
 describe("dead-panes", () => {
-  test("needs two consecutive sightings; recovery clears the entry", async () => {
+  const sweep = async (deps: MonitorDeps, seen: Map<string, PaneSighting>, ticks: number) => {
+    const lines: string[] = [];
+    for (let tick = 0; tick < ticks; tick += 1) {
+      lines.push(...(await deadPanesTick(deps, seen)));
+      await deps.clock.sleep(5 * MIN);
+    }
+    return lines;
+  };
+
+  test("needs the same dead screen twice in a row; recovery starts the count over", async () => {
     const { deps, world } = makeDeps(newWorld());
     addPane(world, "w:p1", "unknown");
     world.screens["w:p1"] = ["agent has stopped"];
-    const seen = new Map<string, number>();
+    const seen = new Map<string, PaneSighting>();
 
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+    world.screens["w:p1"] = ["agent has stopped\nrestarting"];
     expect(await deadPanesTick(deps, seen)).toEqual([]);
     expect(await deadPanesTick(deps, seen)).toEqual(["DEAD_PANE w:p1"]);
 
-    world.screens["w:p1"] = ["all healthy here"];
+    const [pane] = world.panes;
+    if (pane) pane.agent_status = "idle";
     expect(await deadPanesTick(deps, seen)).toEqual([]);
-    expect(seen.has("w:p1")).toBe(false);
+    if (pane) pane.agent_status = "unknown";
+    await deps.clock.sleep(60 * MIN);
+    expect(await deadPanesTick(deps, seen)).toEqual([]);
+    expect(await deadPanesTick(deps, seen)).toEqual(["DEAD_PANE w:p1"]);
+  });
 
-    // Back to dead: counting starts over.
-    world.screens["w:p1"] = ["no suitable jobs"];
-    expect(await deadPanesTick(deps, seen)).toEqual([]);
+  test("a pane that stays dead is reported once an hour, also when it flickers", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "unknown");
+    world.screens["w:p1"] = ["agent has stopped"];
+    const seen = new Map<string, PaneSighting>();
+    expect(await sweep(deps, seen, 12)).toEqual(["DEAD_PANE w:p1"]);
+    const [pane] = world.panes;
+    if (pane) pane.agent_status = "idle";
+    await deadPanesTick(deps, seen);
+    if (pane) pane.agent_status = "unknown";
+    expect(await sweep(deps, seen, 12)).toEqual(["DEAD_PANE w:p1"]);
+  });
+
+  test("patterns match in any letter case", async () => {
+    const { deps, world } = makeDeps(newWorld(), { deadPanePatterns: ["Has Stopped"] });
+    addPane(world, "w:p1", "unknown");
+    world.screens["w:p1"] = ["AGENT HAS STOPPED"];
+    expect(await sweep(deps, new Map(), 2)).toEqual(["DEAD_PANE w:p1"]);
+  });
+
+  test("the lead's own pane, ignored panes and foreign workspaces are never looked at", async () => {
+    const { deps, world } = makeDeps(newWorld(), { leadPane: "w:p1", ignorePanes: ["w:p2"], workspaces: ["w"] });
+    addPane(world, "w:p1", "unknown");
+    addPane(world, "w:p2", "unknown");
+    addPane(world, "x:p3", "unknown", "x");
+    for (const id of ["w:p1", "w:p2", "x:p3"]) world.screens[id] = ["agent has stopped"];
+    expect(await sweep(deps, new Map(), 5)).toEqual([]);
+    expect(world.calls.some((argv) => argv[2] === "read")).toBe(false);
+  });
+
+  test("a pane herdr lists without an agent is seen: dead by its screen, else unknown once after three ticks", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    world.panes.push({ pane_id: "w:p1", workspace_id: "w" }, { pane_id: "w:p2", workspace_id: "w" });
+    world.screens["w:p1"] = ["agent has stopped", "agent has stopped"];
+    world.screens["w:p2"] = ["$"];
+    const seen = new Map<string, PaneSighting>();
+    expect(await sweep(deps, seen, 2)).toEqual(["DEAD_PANE w:p1"]);
+    expect(await sweep(deps, seen, 1)).toEqual(["UNKNOWN_PANE w:p2"]);
+    expect(await sweep(deps, seen, 9)).toEqual([]);
+  });
+
+  test("a pane that is identified in time is not unknown, and a closed one is forgotten", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "unknown");
+    world.screens["w:p1"] = ["$"];
+    const seen = new Map<string, PaneSighting>();
+    await sweep(deps, seen, 2);
+    const [pane] = world.panes;
+    if (pane) pane.agent_status = "working";
+    expect(await sweep(deps, seen, 1)).toEqual([]);
+    if (pane) pane.agent_status = "unknown";
+    expect(await sweep(deps, seen, 2)).toEqual([]);
+    world.panes = [];
+    await sweep(deps, seen, 1);
+    expect(seen.size).toBe(0);
+  });
+
+  test("a pane that closes during the sweep does not stop it", async () => {
+    const { deps, world } = makeDeps(newWorld());
+    addPane(world, "w:p1", "unknown");
+    addPane(world, "w:p2", "unknown");
+    world.screens["w:p2"] = ["agent has stopped"];
+    const run = fakeRunner(world);
+    const herdr = new Herdr((argv) =>
+      argv[2] === "read" && argv[3] === "w:p1" ? Promise.resolve({ code: 1, out: "", err: "no pane" }) : run(argv),
+    );
+    expect(await sweep({ ...deps, herdr }, new Map(), 2)).toEqual(["DEAD_PANE w:p2"]);
   });
 
   test("ignores panes with a healthy status", async () => {
     const { deps, world } = makeDeps(newWorld());
     addPane(world, "w:p1", "idle");
     world.screens["w:p1"] = ["agent has stopped"];
-    const seen = new Map<string, number>();
-
-    expect(await deadPanesTick(deps, seen)).toEqual([]);
-    expect(await deadPanesTick(deps, seen)).toEqual([]);
+    expect(await sweep(deps, new Map(), 3)).toEqual([]);
   });
 });
 

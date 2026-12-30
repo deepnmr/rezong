@@ -26,6 +26,8 @@ export type MonitorDeps = {
 const MINUTE = 60_000;
 const LOST_NOTE = "LOST";
 const HOOK_TIMEOUT_MS = 60_000;
+const DEAD_REPEAT_MS = 60 * MINUTE;
+const UNKNOWN_TICKS = 3;
 
 const skippedByConfig = (config: RezongConfig, pane: Pane): boolean =>
   config.ignorePanes.includes(pane.paneId) ||
@@ -150,26 +152,60 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
   return lines;
 };
 
+/** What the ticks before saw of a pane herdr has no agent status for. */
+export type PaneSighting = {
+  /** The dead screen of the last tick; unset when the last tick saw none. */
+  deadScreen?: string;
+  deadReportedAt?: number;
+  /** Ticks in a row without a status and without a dead screen. */
+  unknownTicks: number;
+};
+
 /**
- * One dead-pane sweep: an agent pane with no status or `unknown` whose screen tail
- * matches a dead pattern on two consecutive ticks is reported. `state` carries the
- * first sightings between ticks; a healthy sighting clears the entry.
+ * One sweep over the panes without an agent status. The same dead screen on two ticks in a row prints
+ * `DEAD_PANE`, at most once an hour per pane; three ticks in a row that say nothing print `UNKNOWN_PANE`
+ * once. `state` carries the sightings between ticks.
  */
-export const deadPanesTick = async (deps: MonitorDeps, state: Map<string, number>): Promise<string[]> => {
-  const { config, herdr } = deps;
+export const deadPanesTick = async (deps: MonitorDeps, state: Map<string, PaneSighting>): Promise<string[]> => {
+  const { config, herdr, clock } = deps;
+  const now = clock.now();
   const lines: string[] = [];
-  for (const pane of await herdr.agents()) {
-    if (skippedByConfig(config, pane)) continue;
-    const suspectStatus = pane.agentStatus === undefined || pane.agentStatus === "unknown";
-    const tail = suspectStatus ? await herdr.read(pane.paneId, 5) : "";
-    const dead = suspectStatus && config.deadPanePatterns.some((pattern) => tail.includes(pattern));
-    if (!dead) {
-      state.delete(pane.paneId);
+  const patterns = config.deadPanePatterns.map((pattern) => pattern.toLowerCase());
+  const panes = await herdr.panes();
+  const statuses = new Map((await herdr.agents()).map((agent) => [agent.paneId, agent.agentStatus]));
+
+  const open = new Set(panes.map((pane) => pane.paneId));
+  for (const id of state.keys()) if (!open.has(id)) state.delete(id);
+
+  for (const pane of panes) {
+    if (skippedByConfig(config, pane) || pane.paneId === config.leadPane) continue;
+    const seen = state.get(pane.paneId) ?? { unknownTicks: 0 };
+    state.set(pane.paneId, seen);
+
+    const lastScreen = seen.deadScreen;
+    delete seen.deadScreen;
+    if ((statuses.get(pane.paneId) ?? pane.agentStatus ?? "unknown") !== "unknown") {
+      seen.unknownTicks = 0;
       continue;
     }
-    const seen = state.get(pane.paneId) ?? 0;
-    state.set(pane.paneId, seen + 1);
-    if (seen >= 1) lines.push(`DEAD_PANE ${pane.paneId}`);
+
+    let screen: string;
+    try {
+      screen = await herdr.read(pane.paneId, 5);
+    } catch {
+      continue; // Closed since the list was read; the next tick no longer lists it.
+    }
+    const lowered = screen.toLowerCase();
+    if (!patterns.some((pattern) => lowered.includes(pattern))) {
+      seen.unknownTicks += 1;
+      if (seen.unknownTicks === UNKNOWN_TICKS) lines.push(`UNKNOWN_PANE ${pane.paneId}`);
+      continue;
+    }
+    seen.unknownTicks = 0;
+    seen.deadScreen = screen;
+    if (screen !== lastScreen || now - (seen.deadReportedAt ?? Number.NEGATIVE_INFINITY) < DEAD_REPEAT_MS) continue;
+    seen.deadReportedAt = now;
+    lines.push(`DEAD_PANE ${pane.paneId}`);
   }
   return lines;
 };
