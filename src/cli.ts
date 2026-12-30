@@ -21,6 +21,7 @@ import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type Moni
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
+import { reportLane } from "./relay.ts";
 import { fetchHttp, realClock, spawnRunner } from "./types.ts";
 import { Worklog } from "./worklog.ts";
 
@@ -50,13 +51,13 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   },
   watch: {
     usage: "watch",
-    desc: "loop every 30 s: announce claims, auto-close ripe lanes, flag failing ones",
+    desc: "loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones",
   },
   pause: { usage: "pause <key> [--note TEXT]", desc: "deliver /goal pause and verify it on screen" },
   resume: { usage: "resume <key>", desc: "deliver /goal resume and verify it on screen" },
   report: {
     usage: "report <key> --kind milestone|blocker|question|halted|done --text TEXT",
-    desc: "append a lane report and bump its activity",
+    desc: "append a lane report and bump its activity; a question or blocker is prompted to the lead",
   },
   checkpoint: {
     usage: "checkpoint <key> --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]",
@@ -292,7 +293,7 @@ const main = async (argv: string[]): Promise<number> => {
       const kind = need(cmd, values.kind, "kind");
       if (!REPORT_KINDS.includes(kind))
         throw new UsageError(`${cmd}: --kind must be one of ${REPORT_KINDS.join("|")}`);
-      console.log(await journal.report(key, kind as ReportKind, need(cmd, values.text, "text"), clock.now()));
+      print(await reportLane(flowDeps, key, kind as ReportKind, need(cmd, values.text, "text")));
       return 0;
     }
 

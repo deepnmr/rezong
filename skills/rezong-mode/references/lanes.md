@@ -64,6 +64,9 @@ an already-running agent pane as a lane (status `working`) without starting anyt
 - `rezong report <key> --kind milestone|blocker|question|halted|done --text TEXT` appends
   to `<key>.reports.jsonl`, prints `[REPORT] <key> | <kind> | <text>` and bumps the lane's
   activity. Lanes report milestones as they land, blockers and questions immediately.
+  A `question` or `blocker` is also prompted into `leadPane`; if the lead cannot be reached the
+  command adds `PROMPT_FAIL <pane> <error>` and still exits 0, because the report is recorded.
+  `rezong watch` prints every new report once as `REPORT <key> | <kind> | <text>`.
 - `rezong checkpoint <key> --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]`
   records one finished step. It is idempotent: the same `step` with identical `result` and
   `evidence` is accepted silently; a different payload for an existing `step` is refused
@@ -89,7 +92,7 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
   <detail>` lines then `CLOSED <key> <json summary>` (exit 0). Any failure: prints
   `SIGNAL FAIL ...`, status `not-done`, exit 2. A lane with no live pane still verifies
   and closes.
-- `rezong watch` loops every 30 s: prints
+- `rezong watch` loops every 30 s: prints new reports, then
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence="..."` once per new claim;
   for each claim older than `closeAfterMin`, verifies - ok -> close and `LANE_CLOSED <key>`,
   fail -> status `not-done`, lane prompted with the failing signals,

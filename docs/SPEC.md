@@ -110,6 +110,12 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   `kind: milestone|blocker|question|halted|done`. `report(key, kind, text)` appends (fsync) and returns
   the display line `[REPORT] <key> | <kind> | <text>`; it also bumps the lane's `lastActivityAt` when
   the lane exists.
+- Reports to the lead (`src/relay.ts`): the `report` command also prompts the display line, folded to one
+  line, into `leadPane` when the kind is `question` or `blocker` (not when `leadPane` is empty or is the
+  lane's own pane). A failed prompt prints `PROMPT_FAIL <pane> <error>` and keeps exit 0: the report is
+  recorded. `watch` prints every report it has not printed before as `REPORT <key> | <kind> | <text>`,
+  one line each. The number printed per lane is kept in `<stateDir>/watch-reports.json`, written after
+  printing (a crash repeats a line, never loses one). Lanes closed before any watch saw them are skipped.
 - Checkpoints: `<stateDir>/lanes/<key>.checkpoints.jsonl`, lines
   `{at, step, result, evidence: string[], remoteEffects: string[]}`. `checkpoint(...)` is idempotent:
   a line whose `step` already exists is accepted silently when `result` and `evidence` are identical and
@@ -160,7 +166,8 @@ pull request); nothing is cached, and a check that throws is a failed check.
 3. Prompt text: `<launchKeywords>. You are the <key> lane. Your job is written in
    <absolute assembled brief path>: read all of it, then carry it out.`
 4. `--dry-run` prints the assembled brief and the argv and stops.
-5. `tabCreate({workspaceId: laneWorkspace || undefined, cwd, label: key, env: {REZONG_CONFIG, REZONG_STATE_DIR}})`,
+5. `tabCreate({workspaceId: laneWorkspace || undefined, cwd, label: key, env: {REZONG_CONFIG, REZONG_STATE_DIR}})`
+   (plus `REZONG_LEAD_PANE` when the lead has it in its own environment),
    register the lane (`status working`), then `run(pane, fill(agentCommand))` with the prompt as the
    `{prompt}` argument.
 6. Startup check, polling every 10 s until `startupWaitSeconds` from the start (first poll after 15 s):
@@ -212,7 +219,7 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   The status is written `closed` before the hook and the tab. When the lane's status or claim changed while
   its signals were being checked, a failure does not touch it, and the close of `watch` gives way:
   `CLOSE_SKIPPED <key> ...`, exit 2, nothing sent to the lane.
-- `watch`: loop every 30 s (fake clock in tests): for each `done-claimed` lane older than
+- `watch`: loop every 30 s (fake clock in tests): print new lane reports (see Journals), then for each `done-claimed` lane older than
   `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
   prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal> delivery=<outcome>`. Also prints
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence=<JSON string>` once when a new claim appears.
@@ -315,7 +322,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup or pause unver
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `STARTUP_*`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `NO-REPORT`, `LOST`, `DEAD_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`, `HEAVY`,
-`INBOUND`, `[REPORT]`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
+`INBOUND`, `[REPORT]`, `REPORT`, `PAUSED`, `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `UNREGISTERED`).
 
 ## Tests
 

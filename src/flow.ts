@@ -4,6 +4,7 @@ import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
 import { runTicks } from "./loop.ts";
 import { Registry, withStatus, type Lane } from "./registry.ts";
+import { announceReports } from "./relay.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
 import { laneWorktrees, removeWorktree, type Worktree } from "./worktrees.ts";
@@ -278,12 +279,18 @@ const watchLane = async (deps: FlowDeps, lane: Lane, nowMs: number, lines: strin
   lines.push(`LANE_NOT_DONE ${lane.key} ${first ? first.signal : lane.done} delivery=${delivery.outcome}`);
 };
 
-/** Runs watch ticks forever, 30 s apart, printing each tick's lines. */
-export const watchLoop = (deps: FlowDeps): Promise<never> =>
-  runTicks(
-    deps.clock,
-    30_000,
-    "watch",
-    () => watchTick(deps, deps.clock.now()),
-    (line) => console.log(line),
-  );
+/** New lane reports, then the claims. Reports that cannot be read fail the tick, but only after the claims were seen to. */
+export const watchPass = async (deps: FlowDeps, print: (line: string) => void): Promise<string[]> => {
+  try {
+    await announceReports(deps, print);
+  } finally {
+    for (const line of await watchTick(deps, deps.clock.now())) print(line);
+  }
+  return [];
+};
+
+/** Runs watch passes forever, 30 s apart. */
+export const watchLoop = (deps: FlowDeps): Promise<never> => {
+  const print = (line: string): void => console.log(line);
+  return runTicks(deps.clock, 30_000, "watch", () => watchPass(deps, print), print);
+};

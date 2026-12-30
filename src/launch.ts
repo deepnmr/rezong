@@ -4,7 +4,7 @@ import { readFile, mkdir, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { configPath, fill, underHome, type RezongConfig } from "./config.ts";
+import { configPath, envVar, fill, underHome, type RezongConfig } from "./config.ts";
 import type { Herdr } from "./herdr.ts";
 import { Registry, validKey, type Lane } from "./registry.ts";
 import { parseDone } from "./signals.ts";
@@ -142,6 +142,7 @@ export const launchLane = async (
 
   if (input.dryRun === true) return { lines: [assembled, `ARGV ${JSON.stringify(argv)}`], code: 0 };
 
+  const leadPane = envVar("LEAD_PANE");
   const { tabId, paneId } = await herdr.tabCreate({
     ...(config.laneWorkspace !== "" ? { workspaceId: config.laneWorkspace } : {}),
     cwd,
@@ -149,6 +150,7 @@ export const launchLane = async (
     env: {
       REZONG_CONFIG: resolve(configPath()),
       REZONG_STATE_DIR: resolve(config.stateDir),
+      ...(leadPane ? { REZONG_LEAD_PANE: leadPane } : {}),
     },
   });
 

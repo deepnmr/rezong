@@ -29,8 +29,10 @@ place yet, follow [references/setup.md](references/setup.md) before anything els
    [references/lanes.md](references/lanes.md).
 3. **Never do lane work in the lead session.** The lead launches, relays, objects, pauses,
    resumes and closes. If a job looks tiny, it still gets a lane.
-4. Relay lane reports (`[REPORT] <key> | <kind> | <text>` lines, or `hooks.threadReply`
-   posts from `freshness`) into the job's thread in the owner's language.
+4. Relay lane reports into the job's thread in the owner's language. `rezong watch` prints each
+   one as `REPORT <key> | <kind> | <text>`; a question or a blocker is also prompted straight into
+   your pane as `[REPORT] ...` (so it can show twice: answer it once). It is the lane speaking,
+   not the owner.
 5. Track side work with `rezong worklog add/note/close/list/find`.
 
 ## The done protocol
@@ -74,10 +76,10 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `claim-done` | claim a lane done (key defaults to the lane owning HERDR_PANE_ID) |
 | `object-done` | object to a done claim within the close window and send the lane back to work |
 | `close` | re-verify every done signal live and close the lane when all hold |
-| `watch` | loop every 30 s: announce claims, auto-close ripe lanes, flag failing ones |
+| `watch` | loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones |
 | `pause` | deliver /goal pause and verify it on screen |
 | `resume` | deliver /goal resume and verify it on screen |
-| `report` | append a lane report and bump its activity |
+| `report` | append a lane report and bump its activity; a question or blocker is prompted to the lead |
 | `checkpoint` | record one finished step idempotently |
 | `checkpoints` | print the lane's checkpoints as JSON lines |
 | `worklog` | event-sourced worklog; entries print as JSON lines |

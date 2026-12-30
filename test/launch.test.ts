@@ -256,6 +256,20 @@ test("the footer tells the lane how a claim is settled", async () => {
   expect(brief).toContain("name it alpha");
 });
 
+test("a lead pane given by environment is handed on, so the lane's reports find the lead", async () => {
+  const { deps, world, briefFile } = setup();
+  await launchLane(deps, { ...baseInput(briefFile), key: "plain" });
+  expect(world.tabsCreated[0]?.env.some((item) => item.startsWith("REZONG_LEAD_PANE="))).toBe(false);
+
+  process.env["REZONG_LEAD_PANE"] = "w:p0";
+  try {
+    await launchLane(deps, baseInput(briefFile));
+  } finally {
+    delete process.env["REZONG_LEAD_PANE"];
+  }
+  expect(world.tabsCreated[1]?.env).toContain("REZONG_LEAD_PANE=w:p0");
+});
+
 test("a claim recorded before readiness yields STARTUP_DONE", async () => {
   const state = setup();
   const { registry, clock } = state;
