@@ -1,5 +1,6 @@
 import { fill, type RezongConfig } from "./config.ts";
 import { deliver } from "./delivery.ts";
+import { enqueue } from "./distill.ts";
 import { Herdr } from "./herdr.ts";
 import { watchInbox, type LeadSight } from "./inbox.ts";
 import { Journal } from "./journal.ts";
@@ -172,6 +173,11 @@ export const closeLane = async (
         },
   );
   if (!closed) return skipped(lines, results);
+  try {
+    await enqueue(deps.config.stateDir, closed, deps.clock.now());
+  } catch (error) {
+    lines.push(`DISTILL_QUEUE_FAIL ${key} ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   const { error: hookError, notes } = await runThreadDone(deps, lane, lane.claim?.evidence ?? note ?? "");
   lines.push(...notes.map((said) => `HOOK_NOTE ${key} threadDone ${said}`));

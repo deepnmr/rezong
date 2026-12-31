@@ -446,6 +446,38 @@ belongs to neither, except to a lane whose key one of them is exactly.
   `MERGE_REFUSED <pr> <error>`, exit 5; accepted or timed out but still open (a merge queue), or not readable ->
   `MERGE_UNVERIFIED <pr> ...`, exit 3. It is never tried a second time.
 
+## Distill (`src/distill.ts`)
+
+What a closed lane found out may help the next one of its kind. Nothing here happens by itself except the queue:
+the lead reads a candidate, writes the runbook in its own words and approves it ("Runbooks").
+
+- Family: the lane name without the numbers and dates at its end (`release-12`, `release-2026-12-31` -> `release`).
+  Only parts of digits behind a dash go (`fix-http2` stays), and a name without letters is its own family.
+- Queue: every close, by hand or by `watch`, appends `{at, op: "queued", key, closedAt}` to
+  `<stateDir>/distill/queue.jsonl`, right after the status is `closed` and once per closing (`closedAt` is the time in
+  `history`). The lane's report is kept with it in `<stateDir>/distill/reports/<key>.json`, since the lane's
+  worktree may go next. A failure prints `DISTILL_QUEUE_FAIL <key> <error>` and does not stop the close.
+  `op: "settled"` takes a closing off; of a lane closed several times only the last closing counts.
+- Inputs (`src/distill-inputs.ts`): the lane's report file (see "The lane's report file"), where one written before the
+  lane's last job began (`workSince`, else `openedAt`) counts as none; and `<stateDir>/lanes/<key>.reviews.jsonl`, lines
+  `{at, basis, reviewer, items: [{item, verdict: "PASS"|"WARN"|"UNDECIDABLE", evidence?}]}`, where `basis` is the
+  `claim.at` that was reviewed, or `receipt.at` of a lane closed without a claim. No command writes these reviews
+  yet, so until one does no verdict gets further than `pitfalls`.
+- Verdict: `none` for a lane that is not closed or left no usable report. `procedure` when no objection came at or after
+  the last claim (without a claim: after the last opening), the report says `done` with an empty `notDone`, and there
+  is a review of that claim by someone else than the lane, the last one of every reviewer being `PASS` with evidence in
+  every item. Everything else is `pitfalls`, with the reasons.
+- `distill` prints `DISTILL <key> <closedAt> family=<family> kind=<verdict>[ (<reasons>)]` per queued closing.
+  `distill <key>` prints the candidate: title, summary, steps (the report's `runbook`, else the checkpoints), pitfalls, and an
+  excerpt of the lane's session: the last 40 lines of what the lane itself said (`> ...`) and of the first line of each
+  command it ran (`$ ...`), at most 200 characters each. Tool output, thinking, the owner's words, other tool
+  arguments and anything before the lane was opened are not read into it. For `pitfalls` there are neither steps nor
+  excerpt; for `none` it prints `DISTILL_NONE <key> <reasons>`. All of it passes the line filter (see Journals), and a
+  last line counts what was left out.
+- `distill <key> --write` writes it to `<stateDir>/distill/candidates/<key>.md`, never over a file with another text,
+  and prints `CANDIDATE <key> kind=<verdict> <path>`. `distill <key> --drop` settles the closing
+  (`DISTILL_DROPPED <key>`). Refusals are `DISTILL_REFUSED <key> <reason>`, exit 1.
+
 ## Pause (`src/pause.ts`)
 
 `pause <key> [--note]` / `resume <key>`: deliver `/goal pause` (resp. `/goal resume`) via
@@ -629,7 +661,7 @@ still works as `--thread` beside `--to`.
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
-`UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
+`DISTILL`, `DISTILL_*`, `CANDIDATE`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,

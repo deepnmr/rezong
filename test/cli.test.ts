@@ -221,6 +221,14 @@ test("object-done keeps every --reason", async () => {
   expect(lane.objection.reason).toBe("tests are red; no changelog");
 });
 
+test("distill: an empty queue prints nothing, --write needs a key, an unknown lane is refused", async () => {
+  expect(await run("distill")).toEqual({ out: "", err: "", code: 0 });
+  expect((await run("distill", "--write")).err).toContain("ERROR distill: <key> is required");
+  const unknown = await run("distill", "nope", "--drop");
+  expect(unknown.code).toBe(1);
+  expect(unknown.err).toContain("ERROR DISTILL_REFUSED nope unknown lane");
+});
+
 test("an unknown command exits 1 with usage on stderr", async () => {
   const { err, code } = await run("frobnicate");
   expect(code).toBe(1);

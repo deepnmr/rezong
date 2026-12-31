@@ -54,6 +54,32 @@ export const openingText = (jsonl: string): string => {
   return opening;
 };
 
+const COMMAND_TOOLS = new Set(["bash", "bg_run"]);
+
+/**
+ * What the agent itself said and ran since `sinceMs`, in order. Tool results, its thinking and everything others
+ * wrote are never returned, nor any argument of a tool besides the command line.
+ */
+export const ownWords = (jsonl: string, sinceMs: number): { kind: "said" | "ran"; text: string }[] => {
+  const found: { kind: "said" | "ran"; text: string }[] = [];
+  for (const line of jsonl.split("\n")) {
+    const entry = parseLine(line);
+    if (!isRecord(entry) || entry["type"] !== "message" || Date.parse(String(entry["timestamp"])) < sinceMs) continue;
+    const message = entry["message"];
+    if (!isRecord(message) || message["role"] !== "assistant") continue;
+    const content = message["content"];
+    const parts: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+    for (const part of parts) {
+      if (!isRecord(part)) continue;
+      if (part["type"] === "text" && typeof part["text"] === "string") found.push({ kind: "said", text: part["text"] });
+      const given = part["arguments"];
+      if (part["type"] !== "toolCall" || !COMMAND_TOOLS.has(String(part["name"])) || !isRecord(given)) continue;
+      if (typeof given["command"] === "string") found.push({ kind: "ran", text: given["command"] });
+    }
+  }
+  return found;
+};
+
 /** The LAST goal entry wins; no entry means no active goal. */
 export const goalActive = (jsonl: string): boolean => {
   let active = false;

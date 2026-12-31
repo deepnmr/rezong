@@ -27,7 +27,7 @@ export const appendSynced = async (path: string, line: string): Promise<void> =>
   }
 };
 
-const readJsonl = async <T>(path: string): Promise<T[]> => {
+export const readJsonl = async <T>(path: string): Promise<T[]> => {
   let text: string;
   try {
     text = await readFile(path, "utf8");

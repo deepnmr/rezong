@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
+import { pending } from "../src/distill.ts";
 import { claimDone, closeLane, objectDone, watchTick, type FlowDeps } from "../src/flow.ts";
 import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
@@ -296,6 +299,29 @@ describe("closeLane", () => {
     expect(result.lines).toEqual(["SIGNAL FAIL cmd bun test -> exit 1"]);
     expect(world.tabsClosed).toEqual([]);
     expect((await registry.read("alpha"))?.status).toBe("not-done");
+  });
+});
+
+describe("the distill queue", () => {
+  test("every closing puts the lane on it, a failed close does not", async () => {
+    await registry.write(lane("alpha"));
+    await closeLane(deps, "alpha");
+    expect(await pending(state.config.stateDir)).toEqual([]);
+    world.commands["true"] = 0;
+    await closeLane(deps, "alpha");
+    expect(await pending(state.config.stateDir)).toEqual([{ key: "alpha", closedAt: "2026-01-01T00:00:00.000Z" }]);
+  });
+
+  test("a queue that cannot be written is a line, and the lane closes with its tab", async () => {
+    world.commands["true"] = 0;
+    world.panes.push({ pane_id: "w:p1", workspace_id: "w", tab_id: "w:t1", agent: "pi" });
+    await registry.write(lane("alpha"));
+    writeFileSync(join(state.config.stateDir, "distill"), "in the way");
+    const { lines, code } = await closeLane(deps, "alpha");
+    expect(code).toBe(0);
+    expect(lines.some((line) => line.startsWith("DISTILL_QUEUE_FAIL alpha "))).toBe(true);
+    expect(lines.at(-1)).toStartWith("CLOSED alpha ");
+    expect(world.tabsClosed).toEqual(["w:t1"]);
   });
 });
 

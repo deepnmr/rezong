@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseCommand } from "./args.ts";
 import { configPath, envVar, loadConfig } from "./config.ts";
+import { distillLane, distillList } from "./distill.ts";
 import { claimDone, closeLane, objectDone, watchLoop, type FlowDeps } from "./flow.ts";
 import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
 import { Herdr } from "./herdr.ts";
@@ -96,6 +97,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   worklog: {
     usage: "worklog add <title> --source S | note <id> --text T | close <id> --result R | list [--open] | find <text>",
     desc: "event-sourced worklog; entries print as JSON lines",
+  },
+  distill: {
+    usage: "distill | distill <key> [--write | --drop]",
+    desc: "list closed lanes nobody has learned from yet; with a key, print or write its runbook candidate",
   },
   sync: {
     usage: "sync [--all] [--write]",
@@ -545,6 +550,19 @@ const main = async (argv: string[]): Promise<number> => {
         return 0;
       }
       throw new UsageError(`worklog: unknown subcommand "${sub ?? ""}"\n${usageOf(cmd)}`);
+    }
+
+    case "distill": {
+      const { values, positionals } = parseCommand({
+        args: rest,
+        options: { write: { type: "boolean" }, drop: { type: "boolean" } },
+        allowPositionals: true,
+      });
+      const [key] = positionals;
+      if (values.write === true && values.drop === true) throw new UsageError("distill: --write or --drop, not both");
+      if (key !== undefined) return emit(await distillLane(flowDeps, key, values));
+      if (values.write === true || values.drop === true) needPos(cmd, positionals, 0, "key");
+      return emit(await distillList(flowDeps));
     }
 
     case "sync": {

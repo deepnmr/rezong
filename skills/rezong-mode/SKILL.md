@@ -207,6 +207,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `review-receipt` | record a reviewer's verdict on the reviewed commit of a pull request, if that is still its head |
 | `merge-gate` | pass a pull request whose head has a CLEAR and green checks; `--merge` merges exactly that commit |
 | `worklog` | event-sourced worklog; entries print as JSON lines |
+| `distill` | list closed lanes nobody has learned from yet; with a key, print or write its runbook candidate |
 | `sync` | print the lane table and registry/herdr drift; `--all` adds closed lanes, `--write` records session ids |
 | `boot` | read-only state summary after a restart |
 | `freshness` | nudge quiet lanes and post their reports |
