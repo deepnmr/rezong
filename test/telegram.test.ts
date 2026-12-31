@@ -85,7 +85,7 @@ type Update = { update_id: number; message?: Msg; edited_message?: Msg };
 
 const updatesRoute = (updates: Update[]): FakeRoute => ({ body: { ok: true, result: updates } });
 
-const gate: TgGate = { ownerId: 77 };
+const gate: TgGate = { owners: [77], places: [] };
 
 const runOnce = async (
   updates: Update[],
@@ -120,8 +120,8 @@ describe("inboundLoop", () => {
     const message = { message_id: 60, from: { id: 77 }, chat: { id: -1005 }, message_thread_id: 55, text: "yes" };
     const open = await runOnce([{ update_id: 1, message }], gate, file("plain"));
     expect(open.lines).toEqual(['INBOUND telegram mid=60 thread=telegram:-1005 | "yes"']);
-    const pinned = await runOnce([{ update_id: 1, message }], { ownerId: 77, topicId: 55 }, file("plain2"));
-    expect(pinned.lines).toEqual(["INBOUND_SKIP topic none is not 55"]);
+    const pinned = await runOnce([{ update_id: 1, message }], { owners: [77], places: [{ topic: 55 }] }, file("plain2"));
+    expect(pinned.lines).toEqual(["INBOUND_SKIP telegram:-1005 is not one of the channels"]);
   });
 
   test("offset file feeds the offset param and the batch advances it", async () => {
@@ -134,7 +134,7 @@ describe("inboundLoop", () => {
   });
 
   test("non-owner, wrong chat and wrong topic are skipped with reasons", async () => {
-    const strict: TgGate = { ownerId: 77, groupChatId: -5, topicId: 3 };
+    const strict: TgGate = { owners: [77], places: [{ chat: -5, topic: 3 }] };
     const updates: Update[] = [
       { update_id: 1, message: { message_id: 1, from: { id: 88 }, chat: { id: -5 }, message_thread_id: 3, is_topic_message: true, text: "a" } },
       { update_id: 2, message: { message_id: 2, from: { id: 77 }, chat: { id: -6 }, message_thread_id: 3, is_topic_message: true, text: "b" } },

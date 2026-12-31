@@ -2,8 +2,7 @@
 // rezong CLI: parses one subcommand, wires the modules, prints their lines,
 // and exits with the documented code (0 ok, 2 verify fail, 3 unverified, 4 hold, 5 review or merge gate, 1 usage/unexpected).
 
-import { mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseCommand } from "./args.ts";
@@ -16,7 +15,6 @@ import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
 import {
-  apiOf,
   reactCommand,
   replyCommand,
   sendCommand,
@@ -25,7 +23,7 @@ import {
   transcribeCommand,
   type MessengerDeps,
 } from "./messenger/commands.ts";
-import { inboundLoop, TELEGRAM_API, type TgGate } from "./messenger/telegram.ts";
+import { inboundCommand } from "./messenger/inbound.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { claimPartial, parseProgress } from "./partial.ts";
@@ -161,12 +159,6 @@ const need = (cmd: string, value: string | undefined, name: string): string => {
 const needPos = (cmd: string, positionals: readonly string[], at: number, name: string): string => {
   const value = positionals[at];
   if (value === undefined) throw new UsageError(`${cmd}: <${name}> is required\n${usageOf(cmd)}`);
-  return value;
-};
-
-const numeric = (cmd: string, name: string, raw: string): number => {
-  const value = Number(raw);
-  if (!Number.isInteger(value)) throw new UsageError(`${cmd}: --${name} must be numeric, got "${raw}"`);
   return value;
 };
 
@@ -626,39 +618,8 @@ const main = async (argv: string[]): Promise<number> => {
     case "thread":
       return await threadCommand(messengerDeps, rest);
 
-    case "inbound": {
-      const platform = needPos(cmd, rest, 0, "platform");
-      if (platform !== "telegram") throw new UsageError(`inbound: only telegram is supported`);
-      const { values } = parseCommand({
-        args: rest.slice(1),
-        options: { loop: { type: "boolean" } },
-        allowPositionals: true,
-      });
-      const token = envVar("TELEGRAM_TOKEN");
-      if (token === undefined || token === "") throw new UsageError("inbound: REZONG_TELEGRAM_TOKEN is not set");
-      const ownerRaw = envVar("TELEGRAM_OWNER_ID");
-      const ownerId = Number(ownerRaw);
-      if (ownerRaw === undefined || !Number.isInteger(ownerId))
-        throw new UsageError("inbound: REZONG_TELEGRAM_OWNER_ID must be a numeric id");
-      const groupRaw = envVar("TELEGRAM_GROUP_ID");
-      const topicRaw = envVar("TELEGRAM_TOPIC_ID");
-      const gate: TgGate = {
-        ownerId,
-        ...(groupRaw !== undefined ? { groupChatId: numeric(cmd, "TELEGRAM_GROUP_ID", groupRaw) } : {}),
-        ...(topicRaw !== undefined ? { topicId: numeric(cmd, "TELEGRAM_TOPIC_ID", topicRaw) } : {}),
-      };
-      await mkdir(config.stateDir, { recursive: true });
-      await inboundLoop(
-        fetchHttp,
-        clock,
-        token,
-        gate,
-        join(config.stateDir, "telegram-offset"),
-        (line) => console.log(line),
-        { once: values.loop !== true, api: apiOf(messengerDeps, "TELEGRAM", TELEGRAM_API) },
-      );
-      return 0;
-    }
+    case "inbound":
+      return await inboundCommand(messengerDeps, rest, config.inbound);
 
     case "transcribe":
       return await transcribeCommand(messengerDeps, rest, config.hooks.transcribe);

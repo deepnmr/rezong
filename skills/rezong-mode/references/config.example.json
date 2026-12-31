@@ -26,6 +26,9 @@
     "diskFreeMinGb": 50,
     "panesMax": 20
   },
+  "inbound": {
+    "telegram": { "owners": ["123456789"], "channels": ["-1001234567890"] }
+  },
   "hooks": {
     "threadReply": [
       "rezong",

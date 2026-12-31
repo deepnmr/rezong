@@ -58,6 +58,25 @@ const commands = <K extends string>(...names: K[]): Row<Partial<Record<K, readon
     return result;
   },
 });
+/** Who gives orders on a platform, and where they are listened to; ids as text. */
+export type InboundSource = { owners: readonly string[]; channels: readonly string[] };
+
+const idList = (raw: unknown): readonly string[] => {
+  const ids: unknown[] = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  // A number beyond the safe range was rounded when the file was read: that would be somebody else's id.
+  return ids.every((id) => typeof id === "string" || Number.isSafeInteger(id)) ? ids.map(String) : [];
+};
+const sources = <K extends string>(...names: K[]): Row<Record<K, InboundSource>> => {
+  const read = (raw: unknown): Record<K, InboundSource> => {
+    const given = isObject(raw) ? raw : {};
+    const entries = names.map((name) => {
+      const source = isObject(given[name]) ? given[name] : {};
+      return [name, { owners: idList(source["owners"]), channels: idList(source["channels"]) }];
+    });
+    return Object.fromEntries(entries) as Record<K, InboundSource>;
+  };
+  return { standard: () => read({}), accept: read };
+};
 
 const SETTINGS = {
   // where things live
@@ -83,6 +102,8 @@ const SETTINGS = {
   continueMax: amount(2),
   continueMaxHours: amount(3),
   hooks: commands("threadReply", "threadDone", "transcribe"),
+  // the messengers
+  inbound: sources("telegram", "slack", "discord"),
   // the host
   heavySlots: amount(2),
   heavyMaxLoad: amount(80),

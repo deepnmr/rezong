@@ -49,11 +49,19 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | heavyMaxLoad | `80` | no new heavy job above this 1-minute load |
 | deadPanePatterns | `["has stopped","no suitable jobs"]` | screen substrings that mark a dead agent pane, in any letter case |
 | guard | `{loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20}` | host thresholds |
+| inbound | no owners | per platform (`telegram`, `slack`, `discord`) `{owners: [...], channels: [...]}`: whose messages `inbound` prints, and from where |
 | hooks | `{}` | `threadReply`, `threadDone`, `transcribe`: argv templates: `{thread}`, `{text}`, `{key}` in the first two, `{file}` in `transcribe` |
 
 `~` and `~/` expand to the home directory in `stateDir`, `defaultCwd`, `sessionsDir`.
 A malformed config file is a hard error (`ConfigError`), a missing one uses the defaults.
 Values of the wrong type fall back to the default for that key.
+
+`inbound` ids are strings or whole numbers, a single one or a list. A list with anything else in it, or a number too
+large for JSON to carry exactly (Discord ids: write them as strings), counts as not given. `inbound <platform>` refuses
+to start (exit 1, no request) without an owner, with an owner that is not a user id of the platform, or with a channel
+that is not an id or full ref of it. For Telegram no channels means every chat of the owners, and a channel may be a
+topic, `<chat>/<topic>`. `REZONG_TELEGRAM_OWNER_ID` wins over the owners of the file, `REZONG_TELEGRAM_GROUP_ID` and
+`REZONG_TELEGRAM_TOPIC_ID` over its channels.
 
 ## herdr adapter (`src/herdr.ts`)
 
@@ -512,8 +520,7 @@ still works as `--thread` beside `--to`.
 - `telegram.ts` (`https://api.telegram.org/bot<token>`): `send(chatId, text, {topic?, edit?})` via
   `sendMessage`/`editMessageText`; token `REZONG_TELEGRAM_TOKEN`. Inbound: `inbound telegram [--loop]`
   long-polls `getUpdates` (timeout 50 s) with the offset persisted at `<stateDir>/telegram-offset`
-  after processing (at-least-once); only messages whose `from.id` equals `REZONG_TELEGRAM_OWNER_ID`
-  (and, when set, whose chat is `REZONG_TELEGRAM_GROUP_ID` / topic `REZONG_TELEGRAM_TOPIC_ID`) print
+  after processing (at-least-once); only messages of an owner in one of the channels (see Config) print
   `INBOUND telegram mid=<id> thread=<ref>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>][ voice=<file id>] |
   <text>`; others print `INBOUND_SKIP <reason>`. `<text>` is always one JSON string (`"<media>"` when
   the message has none), so a message is one line however many lines it holds. `forward=` marks a

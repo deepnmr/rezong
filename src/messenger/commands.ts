@@ -26,18 +26,18 @@ export type MessengerDeps = {
   stateDir: string;
 };
 
-const required = (deps: MessengerDeps, value: string | undefined, what: string): string => {
+export const required = (deps: MessengerDeps, value: string | undefined, what: string): string => {
   if (value === undefined || value === "") throw new UsageError(`${what} is required\n${deps.usage}`);
   return value;
 };
 
-const numeric = (what: string, raw: string): number => {
+export const numeric = (what: string, raw: string): number => {
   const value = Number(raw);
   if (!Number.isInteger(value)) throw new UsageError(`${what} must be numeric, got "${raw}"`);
   return value;
 };
 
-const tokenOf = (deps: MessengerDeps, cmd: string, name: string): string => {
+export const tokenOf = (deps: MessengerDeps, cmd: string, name: string): string => {
   const value = deps.env(name);
   if (value === undefined || value === "") throw new UsageError(`${cmd}: REZONG_${name} is not set`);
   return value;

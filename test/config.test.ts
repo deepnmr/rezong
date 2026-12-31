@@ -127,3 +127,24 @@ test("REZONG_CONFIG beats both folders", () => {
     delete process.env["REZONG_CONFIG"];
   }
 });
+
+test("inbound takes ids as text or whole numbers, one or a list; a list with anything else counts as not given", async () => {
+  const path = join(tmp(), "config.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      inbound: {
+        telegram: { owners: [77, "78"], channels: "-100/7" },
+        slack: { owners: "U1", channels: ["C1", null] },
+        // Too long for a JSON number: it would arrive rounded, as the id of somebody else.
+        discord: { owners: [112233445566778899] },
+        irc: { owners: ["x"] },
+      },
+    }),
+  );
+  expect((await loadConfig(path, "/home/ana")).inbound).toEqual({
+    telegram: { owners: ["77", "78"], channels: ["-100/7"] },
+    slack: { owners: ["U1"], channels: [] },
+    discord: { owners: [], channels: [] },
+  });
+});

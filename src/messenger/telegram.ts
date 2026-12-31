@@ -132,8 +132,8 @@ export const telegramTarget = (to: string, ref: string | undefined): { chat: str
   return { chat: parts[1] ?? to, topic: Number(parts[2]) };
 };
 
-/** Who may speak to the bot: the owner, optionally pinned to one group chat and topic. */
-export type TgGate = { ownerId: number; groupChatId?: number; topicId?: number };
+/** Who may speak to the bot, and where: a place is a chat, a topic of it, or that topic number in any chat. None is anywhere. */
+export type TgGate = { owners: readonly number[]; places: readonly { chat?: number; topic?: number }[] };
 
 const readOffset = async (offsetFile: string): Promise<number | undefined> => {
   const file = Bun.file(offsetFile);
@@ -157,13 +157,22 @@ const writeOffset = (offsetFile: string, offset: number): void => {
 const topicOf = (message: TgMessage): number | undefined =>
   message.is_topic_message === true ? message.message_thread_id : undefined;
 
-const gateReason = (gate: TgGate, message: TgMessage): string | undefined => {
-  if (message.from?.id !== gate.ownerId) return `from ${message.from?.id ?? "unknown"} is not owner`;
-  if (gate.groupChatId !== undefined && message.chat.id !== gate.groupChatId)
-    return `chat ${message.chat.id} is not group ${gate.groupChatId}`;
-  if (gate.topicId !== undefined && topicOf(message) !== gate.topicId)
-    return `topic ${topicOf(message) ?? "none"} is not ${gate.topicId}`;
-  return undefined;
+const refOf = (message: TgMessage): string => {
+  const topic = topicOf(message);
+  return formatThreadRef({
+    platform: "telegram",
+    channel: String(message.chat.id),
+    ...(topic !== undefined ? { thread: String(topic) } : {}),
+  });
+};
+
+const gateReason = ({ owners, places }: TgGate, message: TgMessage): string | undefined => {
+  if (message.from === undefined || !owners.includes(message.from.id)) return `from ${message.from?.id ?? "unknown"} is not owner`;
+  const inside = places.some(
+    ({ chat, topic }) =>
+      (chat === undefined || chat === message.chat.id) && (topic === undefined || topic === topicOf(message)),
+  );
+  return places.length === 0 || inside ? undefined : `${refOf(message)} is not one of the channels`;
 };
 
 /** A text as a JSON string without any character that some reader takes for a line end. */
@@ -211,16 +220,10 @@ const replyOf = (message: TgMessage): Reply | undefined => {
 /** The lines for one message of the owner: the original it replies to, if any, then the message. */
 const inboundLines = (message: TgMessage, edited: boolean): string[] => {
   const mid = `telegram mid=${message.message_id}`;
-  const topic = topicOf(message);
-  const thread = formatThreadRef({
-    platform: "telegram",
-    channel: String(message.chat.id),
-    ...(topic !== undefined ? { thread: String(topic) } : {}),
-  });
   const reply = replyOf(message);
   const target = reply === undefined ? "" : ` reply=${reply.target}`;
   const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${target}${voiceOf(message)}`;
-  const line = `INBOUND ${mid} thread=${thread}${marks} | ${oneLine(textOf(message))}`;
+  const line = `INBOUND ${mid} thread=${refOf(message)}${marks} | ${oneLine(textOf(message))}`;
   if (reply === undefined) return [line];
   return [`INBOUND_REPLY ${mid}${target}${reply.marks} | ${oneLine(reply.text)}`, line];
 };

@@ -63,6 +63,7 @@ defaults (JSON has no comments, so the explanation follows below):
   "heavyMaxLoad": 80,
   "deadPanePatterns": ["has stopped", "no suitable jobs"],
   "guard": { "loadAlert": 150, "loadOk": 80, "memFreeMinPct": 20, "diskFreeMinGb": 50, "panesMax": 20 },
+  "inbound": {},
   "hooks": {}
 }
 ```
@@ -102,6 +103,10 @@ Key by key (defaults in parentheses):
 - `guard` (`loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20`):
   host thresholds for `guard` and `can-launch`. `can-launch` holds when `panesMax` panes are
   open; `0` switches that limit off.
+- `inbound` (no owners): per platform the user ids that give orders and the channels to listen in, as
+  strings: `"inbound": { "telegram": { "owners": ["123456789"], "channels": ["-1001234567890"] } }`.
+  `inbound <platform>` does not start without an owner. On Telegram no `channels` means every chat the
+  owner writes in, and `"<chat>/<topic>"` is one topic.
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{key}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. These two serve every platform:
@@ -136,9 +141,8 @@ from that folder, state included, until `~/.rezong` holds a config file or a sta
 | `REZONG_SLACK_TOKEN` | Slack token for `send slack` (`--file` needs the `files:write` scope, `react` needs `reactions:write`) |
 | `REZONG_SLACK_COOKIE` | optional `d` cookie when using a Slack user token |
 | `REZONG_TELEGRAM_TOKEN` | Telegram bot token for `send telegram` and `inbound telegram` |
-| `REZONG_TELEGRAM_OWNER_ID` | numeric user id; only this sender's messages pass `inbound` |
-| `REZONG_TELEGRAM_GROUP_ID` | optional: restrict inbound to this chat id |
-| `REZONG_TELEGRAM_TOPIC_ID` | optional: restrict inbound to this forum topic id |
+| `REZONG_TELEGRAM_OWNER_ID` | optional: one owner, instead of `inbound.telegram.owners` in the file |
+| `REZONG_TELEGRAM_GROUP_ID`, `REZONG_TELEGRAM_TOPIC_ID` | optional: one chat and one topic, instead of `inbound.telegram.channels` |
 | `REZONG_DISCORD_TOKEN` | Discord bot token for `send discord` |
 | `REZONG_SLACK_API_URL`, `REZONG_TELEGRAM_API_URL`, `REZONG_DISCORD_API_URL` | optional: another address for the API, such as a proxy or a test server. It receives the token |
 
@@ -154,10 +158,10 @@ did land in a chat is revoked and made anew.
 1. In Telegram, open `@BotFather`, send `/newbot`, give the display name (the name from question 1) and a user
    name ending in `bot`. The token it answers with is `REZONG_TELEGRAM_TOKEN`.
 2. The owner writes any message to the new bot; a bot cannot begin a conversation.
-3. `REZONG_TELEGRAM_OWNER_ID` is the owner's numeric id (`message.from.id` in the bot's `getUpdates` answer).
+3. `inbound.telegram.owners` takes the owner's numeric id (`message.from.id` in the bot's `getUpdates` answer).
    Read it before `inbound` runs, and check the name beside it: this id decides who gives orders.
 4. For one topic per job: a group with topics switched on, the bot in it with the right to manage topics (for
-   `rezong thread`), `REZONG_TELEGRAM_GROUP_ID` set. In a
+   `rezong thread`), the group's id in `inbound.telegram.channels`. In a
    group a bot sees only commands and replies to itself, until `/setprivacy` in BotFather is turned off (then
    take the bot out of the group and add it again) or the bot is an admin.
 
