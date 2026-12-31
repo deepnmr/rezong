@@ -139,15 +139,33 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
 - The commands `report [<key>]` and `checkpoint [<key>]` refuse a key that is not registered (`REPORT_REFUSED` /
   `CHECKPOINT_REFUSED <key> unknown lane`, exit 1), because nobody would ever read what they wrote. Without a key
   they mean the open lane of the caller's pane, like `claim-done`.
-- Reports to the lead (`src/relay.ts`): the `report` command also prompts the display line, folded to one
-  line, into `leadPane` when the kind is `question` or `blocker` (not when `leadPane` is empty or is the
-  lane's own pane). Before that the lead's screen is read (`src/input-line.ts`): the input is what stands between
-  the last two `─` rules (numaru) or behind the last prompt sign (`>`, `❯`, `›`, `»`) near the end of the screen.
-  When it holds text, or no input can be made out, nothing is typed, since the report would be joined to what the
-  owner is writing: `PROMPT_DEFERRED <pane> <reason>`, exit 0, and the `REPORT` line of `watch` brings it. A failed prompt prints `PROMPT_FAIL <pane> <error>` and keeps exit 0: the report is
-  recorded. `watch` prints every report it has not printed before as `REPORT <key> | <kind> | <text>`,
-  one line each. The number printed per lane is kept in `<stateDir>/watch-reports.json`, written after
-  printing (a crash repeats a line, never loses one). Lanes closed before any watch saw them are skipped.
+- Lead inbox (`src/inbox.ts`): the reports the lead has not been given. They stay in the journals;
+  `<stateDir>/watch-reports.json` counts per lane how many the lead has, whichever way they went, so no report comes
+  both as a text and as a `REPORT` line. Lanes that were closed before anyone looked are skipped, except for a report
+  made after that. One process at a time gives reports out (an exclusive SQLite transaction on `<stateDir>/inbox.lock`,
+  gone with its process; another one tries for 2 s and then leaves it to the holder).
+  - Every kind is treated alike, `question` and `blocker` too. The `report` command, after recording, and `watch`, on every
+    tick, look at the agent status of `leadPane`. `idle` or `done`, with an empty input (below): all that waits goes
+    into the pane as one line, oldest first, `[REPORT] <key> | <kind> | <text>` one after the other (up to about 20,000
+    characters, the rest next time), and `INBOX_SENT <pane> reports=<n> delivery=<outcome>` is printed. `working` or
+    `blocked`: it waits, and `report` prints `INBOX_WAITING <pane> reports=<n> lead=busy`.
+  - A free lead's screen is read first (`src/input-line.ts`): the input is what stands between the last two `─` rules
+    (numaru) or behind the last prompt sign (`>`, `❯`, `›`, `»`) near the end of the screen. When it holds text
+    (`lead=typing`), or no input can be made out (`lead=unclear`), nothing is typed, since the report would be joined to
+    what the owner is writing, and the reports wait.
+  - `delivery=unconfirmed` (the lead was not seen going to work) counts as given, unless the screen read after it shows
+    text in the input: then Enter did not take, `PROMPT_FAIL <pane> <why>` is printed and the reports still wait.
+  - The count is written after the text is out, so what fails (`PROMPT_FAIL <pane> <error>`) or dies on the way is
+    still first in line. A crash between the two repeats a text, never loses one. Before the text the file is
+    written once unchanged: if that fails, nothing is sent. `report` keeps exit 0 in every case: the report is recorded.
+  - `watch` prints `REPORT <key> | <kind> | <text>`, one line each, instead of sending: when `leadPane` is empty, for a lane
+    whose pane is the lead's own, and once the delivery failed, the pane showed no agent (`lead=away`) or its
+    input was not empty (`typing`, `unclear`) on three ticks in a row; until a delivery works
+    again, later reports are then printed on the first such tick.
+  - `inbox` prints `INBOX <key> | <kind> | <at> | <text>` for each waiting report and `INBOX_WAITING <pane|-> reports=<n>
+    lead=<free|busy|typing|unclear|away|none>`, or `INBOX_EMPTY`, and changes nothing. `inbox --flush` gives them out now: called from
+    `leadPane` it prints them as `REPORT` lines, as the lead is at work while it runs a command; from elsewhere as `report`
+    does. Exit 3 when reports still wait after it.
 - `redact(text, {home, ids})` (`src/relay.ts`) runs over the `{text}` of `hooks.threadReply` and
   `hooks.threadDone`: the home folder and absolute local paths (`/home/...`, `/tmp/...`, `~/...`,
   `file://...`, `C:\...`) become `[path]`, herdr pane and tab ids `[pane]`. Web addresses, repository names
@@ -318,7 +336,7 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   The status is written `closed` before the hook and the tab. When the lane's status or claim changed while
   its signals were being checked, a failure does not touch it, and the close of `watch` gives way:
   `CLOSE_SKIPPED <key> ...`, exit 2, nothing sent to the lane.
-- `watch`: loop every 30 s (fake clock in tests): print new lane reports (see Journals), then for each `done-claimed` lane older than
+- `watch`: loop every 30 s (fake clock in tests): pass on new lane reports (see Lead inbox), then for each `done-claimed` lane older than
   `closeAfterMin`, verify; ok -> close it and print `LANE_CLOSED <key>`, fail -> status `not-done`,
   prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal> delivery=<outcome>`. Also prints
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence=<JSON string>` once when a new claim appears.
@@ -537,13 +555,13 @@ API error string. Errors never show the bot token of a Telegram address.
 
 ## CLI contract
 
-Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell unverified, 4 can-launch hold,
+Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
 `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
-`SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `PROMPT_DEFERRED`, `NUDGED`, `POSTED`,
+`SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
-`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`,
+`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`, `PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,
 `SESSION_SAVED`, `UNREGISTERED`).
 

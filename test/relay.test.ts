@@ -6,13 +6,12 @@ import { watchLoop, watchPass, type FlowDeps } from "../src/flow.ts";
 import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
 import { Registry, type Lane } from "../src/registry.ts";
-import { announceReports, redact, reportLane } from "../src/relay.ts";
-import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
+import { watchInbox } from "../src/inbox.ts";
+import { redact, reportLane } from "../src/relay.ts";
+import { fakeClock, fakeRunner, inputScreen, newWorld, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const LEAD = "w:p0";
-const RULE = "─".repeat(20);
-const EMPTY_INPUT = `${RULE}\n\n${RULE}\n~/project`;
 
 let state: ReturnType<typeof withState>;
 let world: World;
@@ -21,7 +20,7 @@ let deps: FlowDeps;
 beforeEach(() => {
   state = withState();
   world = newWorld();
-  world.screens[LEAD] = [EMPTY_INPUT];
+  world.screens[LEAD] = [inputScreen()];
   clock = fakeClock(T0);
   const run = fakeRunner(world);
   deps = {
@@ -55,44 +54,43 @@ const lane = (key: string, extra: Partial<Lane> = {}): Lane => ({
 
 const announced = async (from: FlowDeps = deps): Promise<string[]> => {
   const lines: string[] = [];
-  await announceReports(from, (line) => lines.push(line));
+  await watchInbox({ ...from, config: { ...from.config, leadPane: "" } }, (line) => lines.push(line), { missed: 0 });
   return lines;
 };
 
 describe("reportLane", () => {
-  test("a question and a blocker are prompted into the lead pane on one line", async () => {
+  beforeEach(() => {
+    world.panes = [{ pane_id: LEAD, workspace_id: "w", agent: "numaru", agent_status: "idle" }];
+  });
+
+  test("every kind is prompted into the pane of a free lead on one line", async () => {
     await deps.registry.write(lane("alpha"));
     expect(await reportLane(deps, "alpha", "question", "A or B?\nPlease pick")).toEqual([
       "[REPORT] alpha | question | A or B?\nPlease pick",
+      `INBOX_SENT ${LEAD} reports=1 delivery=delivered`,
     ]);
-    await reportLane(deps, "alpha", "blocker", "no key");
+    await reportLane(deps, "alpha", "milestone", "half");
     expect(world.prompts).toEqual([
       { pane: LEAD, text: "[REPORT] alpha | question | A or B? Please pick" },
-      { pane: LEAD, text: "[REPORT] alpha | blocker | no key" },
+      { pane: LEAD, text: "[REPORT] alpha | milestone | half" },
     ]);
   });
 
-  test("text the owner is typing in the lead pane is left alone; watch still prints the report", async () => {
+  test("an input that holds text or cannot be made out is left alone, and the report waits", async () => {
     await deps.registry.write(lane("alpha"));
-    for (const [screen, why] of [
-      [`${RULE}\nplease wait with\n${RULE}`, "its input holds text"],
-      ["no input to be seen", "its input cannot be made out"],
+    for (const [screen, lead, reports] of [
+      [inputScreen("please wait with"), "typing", 1],
+      ["no input to be seen", "unclear", 2],
     ] as const) {
       world.screens[LEAD] = [screen];
       expect(await reportLane(deps, "alpha", "question", "A or B?")).toEqual([
         "[REPORT] alpha | question | A or B?",
-        `PROMPT_DEFERRED ${LEAD} ${why}; watch prints the report`,
+        `INBOX_WAITING ${LEAD} reports=${reports} lead=${lead}`,
       ]);
     }
     expect(world.prompts).toEqual([]);
     expect(world.typed).toEqual([]);
     expect(await announced()).toHaveLength(2);
-  });
-
-  test("other kinds are recorded without a prompt", async () => {
-    for (const kind of ["milestone", "partial", "halted", "done"] as const) await reportLane(deps, "alpha", kind, "x");
-    expect(world.prompts).toEqual([]);
-    expect(await deps.journal.reports("alpha")).toHaveLength(4);
   });
 
   test("without a lead pane, or from the lead's own pane, nothing is prompted", async () => {
@@ -111,7 +109,7 @@ describe("reportLane", () => {
   });
 });
 
-describe("announceReports", () => {
+describe("the REPORT lines of a watch without a lead pane", () => {
   test("prints each report once, in order, one line each, also across a restart", async () => {
     await deps.registry.write(lane("alpha"));
     await deps.journal.report("alpha", "milestone", "one\n  two", T0);
@@ -143,7 +141,7 @@ test("the watch loop prints new reports before the claim lines", async () => {
   const log = spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
   const stop = { now: () => T0, sleep: () => Promise.reject(new Error("stop")) };
   try {
-    await expect(watchLoop({ ...deps, clock: stop })).rejects.toThrow("stop");
+    await expect(watchLoop({ ...deps, config: state.config, clock: stop })).rejects.toThrow("stop");
   } finally {
     log.mockRestore();
   }
@@ -155,7 +153,7 @@ test("reports that cannot be kept fail the watch tick, but the claims are still 
   await deps.journal.report("alpha", "done", "ready", T0);
   mkdirSync(join(state.config.stateDir, "watch-reports.json"));
   const printed: string[] = [];
-  await expect(watchPass(deps, (line) => printed.push(line))).rejects.toThrow();
+  await expect(watchPass({ ...deps, config: state.config }, (line) => printed.push(line))).rejects.toThrow();
   expect(printed[1]).toStartWith("LANE_DONE_CLAIMED alpha ");
 });
 

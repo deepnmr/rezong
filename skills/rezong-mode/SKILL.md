@@ -48,11 +48,12 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
    in [references/lanes.md](references/lanes.md).
 4. **Ask `rezong can-launch` before `launch` and `reopen`.** On `HOLD <reasons>` (exit 4) the job waits,
    see [When a job has to wait](#when-a-job-has-to-wait).
-5. Relay lane reports into the job's thread in the owner's language. `rezong watch` prints each
-   one as `REPORT <key> | <kind> | <text>`; a question or a blocker is also prompted straight into
-   your pane as `[REPORT] ...` (so it can show twice: answer it once), unless something stands in your
-   input; then only `watch` brings it, so keep `watch` running. It is the lane speaking,
-   not the owner. A question, a blocker or a `blocked` pane is yours to solve now:
+5. Relay lane reports into the job's thread in the owner's language. While you are
+   at work they wait; as soon as you are idle they arrive in your pane as one text, `[REPORT] <key> | <kind> | <text>`
+   one after the other. During long work of your own run `rezong inbox --flush` between two steps: it prints what
+   waits, and a lane may be waiting for an answer. When your pane cannot be reached, or something stands in its
+   input, `rezong watch` prints them as `REPORT` lines instead, so keep `watch` running; each report comes only once.
+   It is the lane speaking, not the owner. A question, a blocker or a `blocked` pane is yours to solve now:
    [references/lanes.md](references/lanes.md), "When a lane is stuck".
 6. Track side work with `rezong worklog add/note/close/list/find`.
 
@@ -144,7 +145,7 @@ numaru's patterns take literals, dots, anchors and character classes only: no `|
 - Run one of each. Two `inbound` loops take messages from each other, two `watch` loops close twice.
 - After a restart, and whenever a monitor reports that its command ended, list the monitors
   (`op: "list"`) and start the missing ones again.
-- Act on a line in the turn it wakes you: relay a `REPORT`, answer a question or ask the owner, look
+- Act on a line in the turn it wakes you: relay a report, answer a question or ask the owner, look
   at a claim before its window closes, look into `LANE_NOT_DONE`, `LANE_PARTIAL_HELD`, `LOST` and `DEAD_PANE`. After
   `HOOK_FAIL` post the result yourself. `TICK_FAIL` names a cause to fix; the command itself goes on.
 
@@ -183,10 +184,11 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `claim-done` | claim a lane done, or with `--partial` a part of it (key defaults to the lane owning HERDR_PANE_ID) |
 | `object-done` | object to a done claim within the close window and send the lane back to work |
 | `close` | re-verify every done signal live and close the lane when all hold |
-| `watch` | loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones, send partly finished ones on |
+| `watch` | loop every 30 s: pass on new lane reports, announce claims, auto-close ripe lanes, flag failing ones, send partly finished ones on |
 | `pause` | deliver /goal pause and verify it on screen |
 | `resume` | deliver /goal resume and verify it on screen |
-| `report` | append a lane report and bump its activity; a question or blocker is prompted to the lead |
+| `report` | append a lane report, bump the lane's activity, and give the lead all waiting reports if it is free |
+| `inbox` | show the reports the lead has not been given; `--flush` gives them now if the lead is free |
 | `checkpoint` | record one finished step idempotently |
 | `checkpoints` | print the lane's checkpoints as JSON lines |
 | `review-receipt` | record a reviewer's verdict on the reviewed commit of a pull request, if that is still its head |
@@ -206,8 +208,8 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |
 | `catalog` | list all commands, or print one usage block |
 
-Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell
-unverified, 4 can-launch hold, 5 refused by the review or merge gate, 1 usage or unexpected error.
+Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge
+unverified or reports still waiting, 4 can-launch hold, 5 refused by the review or merge gate, 1 usage or unexpected error.
 
 ## Writing on the messenger
 

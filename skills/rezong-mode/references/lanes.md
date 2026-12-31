@@ -93,11 +93,15 @@ More work for a job that already had a lane goes to that lane, which still knows
   to `<key>.reports.jsonl`, prints `[REPORT] <key> | <kind> | <text>` and bumps the lane's
   activity. Without `<key>` it is the open lane of the caller's pane; an unknown key is refused (exit 1),
   and the same holds for `checkpoint`. Lanes report milestones as they land, blockers and questions immediately.
-  A `question` or `blocker` is also prompted into `leadPane`; if the lead cannot be reached the
-  command adds `PROMPT_FAIL <pane> <error>` and still exits 0, because the report is recorded.
-  `PROMPT_DEFERRED <pane> <reason>` means that somebody is typing there, or that the input could not be made
-  out: nothing was typed, and the lead gets the report from `rezong watch`.
-  `rezong watch` prints every new report once as `REPORT <key> | <kind> | <text>`.
+  A lead that is idle gets it in its pane at once, with all that waited before (`INBOX_SENT`). A lead at
+  work is not interrupted, not even by a question: `INBOX_WAITING <pane> reports=<n> lead=busy`, and `watch` or
+  the next report delivers it later. `lead=typing` means that text stands in the lead's input, `lead=unclear` that
+  the input could not be made out: nothing was typed there. The command exits 0 either way, also after
+  `PROMPT_FAIL`: the report is recorded and stays first in line. Do not report the same thing again.
+- `rezong inbox` shows what waits. `rezong inbox --flush` gives it out now; in the lead's own pane it prints the
+  reports right there. When there is no lead pane, or it cannot be given them three times in a row (it fails, shows
+  no agent, or its input is not empty), `rezong watch` prints them as `REPORT <key> | <kind> | <text>`. No report
+  comes both ways.
 - `rezong checkpoint [<key>] --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]`
   records one finished step. It is idempotent: the same `step` with identical `result` and
   `evidence` is accepted silently; a different payload for an existing `step` is refused
@@ -131,7 +135,7 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
   <detail>` lines then `CLOSED <key> <json summary>` (exit 0). Any failure: prints
   `SIGNAL FAIL ...`, status `not-done`, exit 2. A lane with no live pane still verifies
   and closes.
-- `rezong watch` loops every 30 s: prints new reports, then
+- `rezong watch` loops every 30 s: passes on new reports, then
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence="..."` once per new claim;
   for each claim older than `closeAfterMin`, verifies - ok -> close and `LANE_CLOSED <key>`,
   fail -> status `not-done`, lane prompted with the failing signals,
@@ -246,5 +250,5 @@ on each verification; nothing is cached.
 
 ## Exit codes
 
-0 ok · 2 verification failed (close/object-done) · 3 startup, pause/resume or tell unverified ·
+0 ok · 2 verification failed (close/object-done) · 3 startup, pause/resume, tell or merge unverified, or reports still waiting after `inbox --flush` ·
 4 can-launch hold · 5 refused by the review or merge gate · 1 usage or unexpected error.

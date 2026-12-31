@@ -11,6 +11,7 @@ import { configPath, envVar, loadConfig } from "./config.ts";
 import { claimDone, closeLane, objectDone, watchLoop, type FlowDeps } from "./flow.ts";
 import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
 import { Herdr } from "./herdr.ts";
+import { inboxCommand } from "./inbox.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
@@ -60,13 +61,17 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   },
   watch: {
     usage: "watch",
-    desc: "loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones, send partly finished ones on",
+    desc: "loop every 30 s: pass on new lane reports, announce claims, auto-close ripe lanes, flag failing ones, send partly finished ones on",
   },
   pause: { usage: "pause <key> [--note TEXT]", desc: "deliver /goal pause and verify it on screen" },
   resume: { usage: "resume <key>", desc: "deliver /goal resume and verify it on screen" },
   report: {
     usage: "report [<key>] --kind milestone|partial|blocker|question|halted|done --text TEXT",
-    desc: "append a lane report and bump its activity; a question or blocker is prompted to the lead",
+    desc: "append a lane report, bump the lane's activity, and give the lead all waiting reports if it is free",
+  },
+  inbox: {
+    usage: "inbox [--flush]",
+    desc: "show the reports the lead has not been given; --flush gives them now if the lead is free",
   },
   checkpoint: {
     usage: "checkpoint [<key>] --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]",
@@ -396,6 +401,12 @@ const main = async (argv: string[]): Promise<number> => {
       if (typeof lane === "string") return emit({ lines: [`REPORT_REFUSED ${lane}`], code: 1 });
       print(await reportLane(flowDeps, lane.key, kind as ReportKind, text));
       return 0;
+    }
+
+    case "inbox": {
+      const { values } = parseCommand({ args: rest, options: { flush: { type: "boolean" } } });
+      const callerPane = process.env["HERDR_PANE_ID"];
+      return await inboxCommand(flowDeps, (line) => console.log(line), { flush: values.flush === true, callerPane });
     }
 
     case "checkpoint": {

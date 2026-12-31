@@ -16,7 +16,7 @@ describe("the monitors the lead starts", () => {
     watch: {
       wakes: ["REPORT a | question | q", "LANE_DONE_CLAIMED a", "LANE_CLOSED a", "LANE_NOT_DONE a s", "LANE_PARTIAL_CLAIMED a", "LANE_PARTIAL_HELD a w", "LANE_CONTINUED a 1/2", "LANE_CONTINUE_WAITS a mem", "PROMPT_FAIL w:p1 e",
         "HOOK_FAIL a threadDone exit 1", "LANE_CHECK_FAIL a e", "TICK_FAIL watch e", "WORKTREE_KEPT a /w -> e"],
-      silent: ["SIGNAL OK cmd true -> exit 0", "CLOSED a {}"],
+      silent: ["SIGNAL OK cmd true -> exit 0", "CLOSED a {}", "INBOX_SENT w:p0 reports=2 delivery=delivered"],
     },
     freshness: { wakes: ["LOST a", "NO-REPORT a", "PROMPT_FAIL w:p1 e", "POST_FAIL a e", "NUDGED a", "PAUSED_BUT_WORKING a pane=w:p1", "TICK_FAIL freshness e"], silent: [] },
     "dead-panes": { wakes: ["DEAD_PANE w:p1", "UNKNOWN_PANE w:p1", "TICK_FAIL dead-panes e"], silent: [] },

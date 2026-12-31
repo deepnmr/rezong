@@ -1,13 +1,14 @@
 import { fill, type RezongConfig } from "./config.ts";
 import { deliver } from "./delivery.ts";
 import { Herdr } from "./herdr.ts";
+import { watchInbox, type LeadSight } from "./inbox.ts";
 import { Journal } from "./journal.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
 import { runTicks } from "./loop.ts";
 import type { MonitorDeps } from "./monitors.ts";
 import { continueLane } from "./partial.ts";
 import { Registry, REOPENED_NOTE, withStatus, type Lane, type Receipt } from "./registry.ts";
-import { announceReports, redact } from "./relay.ts";
+import { redact } from "./relay.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
 import type { Clock, Http, Runner } from "./types.ts";
 import { laneWorktrees, removeWorktree, type Worktree } from "./worktrees.ts";
@@ -298,9 +299,13 @@ const watchLane = async (deps: FlowDeps, lane: Lane, nowMs: number, lines: strin
 };
 
 /** New lane reports, then the claims. Reports that cannot be read fail the tick, but only after the claims were seen to. */
-export const watchPass = async (deps: FlowDeps, print: (line: string) => void): Promise<string[]> => {
+export const watchPass = async (
+  deps: FlowDeps,
+  print: (line: string) => void,
+  sight: LeadSight = { missed: 0 },
+): Promise<string[]> => {
   try {
-    await announceReports(deps, print);
+    await watchInbox(deps, print, sight);
   } finally {
     for (const line of await watchTick(deps, deps.clock.now())) print(line);
   }
@@ -310,5 +315,6 @@ export const watchPass = async (deps: FlowDeps, print: (line: string) => void): 
 /** Runs watch passes forever, 30 s apart. */
 export const watchLoop = (deps: FlowDeps): Promise<never> => {
   const print = (line: string): void => console.log(line);
-  return runTicks(deps.clock, 30_000, "watch", () => watchPass(deps, print), print);
+  const sight: LeadSight = { missed: 0 };
+  return runTicks(deps.clock, 30_000, "watch", () => watchPass(deps, print, sight), print);
 };

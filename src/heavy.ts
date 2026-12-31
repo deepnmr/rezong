@@ -1,8 +1,8 @@
-import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { RezongConfig } from "./config.ts";
+import { takeLock } from "./lock.ts";
 import type { HostSample } from "./monitors.ts";
 import type { Clock } from "./types.ts";
 
@@ -64,24 +64,14 @@ const reapAndCount = (stateDir: string, alive: (pid: number) => boolean = pidAli
   return active;
 };
 
-/**
- * Runs `work` while no other process does, or returns undefined at once when one does. The lock is an
- * SQLite transaction because the system drops it with its process: there is no stale lock to clear.
- */
+/** Runs `work` while no other process does, or returns undefined at once when one does. */
 const locked = <T>(stateDir: string, work: () => T): T | undefined => {
-  mkdirSync(stateDir, { recursive: true });
-  const lock = new Database(join(stateDir, "heavy.lock"));
+  const release = takeLock(join(stateDir, "heavy.lock"));
+  if (release === undefined) return undefined;
   try {
-    lock.exec("PRAGMA busy_timeout = 0");
-    try {
-      lock.exec("BEGIN EXCLUSIVE");
-    } catch (error) {
-      if (String((error as { code?: unknown }).code).startsWith("SQLITE_BUSY")) return undefined;
-      throw error;
-    }
     return work();
   } finally {
-    lock.close();
+    release();
   }
 };
 

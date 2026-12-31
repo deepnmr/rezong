@@ -1,4 +1,4 @@
-// What stands in the input of an agent, read off its screen, per docs/SPEC.md "Reports to the lead".
+// What stands in the input of an agent, read off its screen, per docs/SPEC.md "Lead inbox".
 
 export type InputLine = "empty" | "text" | "unknown";
 

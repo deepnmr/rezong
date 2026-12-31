@@ -84,6 +84,12 @@ export type World = {
   nextPane: number;
 };
 
+/** The end of a numaru screen with `text` in the input. */
+export const inputScreen = (text = ""): string => {
+  const rule = "─".repeat(20);
+  return `${rule}\n${text}\n${rule}\n~/project`;
+};
+
 export const MERGE_SHA = "a".repeat(40);
 export const HEAD_SHA = "b".repeat(40);
 
