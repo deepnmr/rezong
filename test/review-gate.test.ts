@@ -175,6 +175,12 @@ describe("a lane cannot review the pull request it made", () => {
     expect(await refusal()).toContain("no repository of this lane could be read");
   });
 
+  test("its BLOCK is kept, because a BLOCK only ever closes the gate", async () => {
+    await deps.registry.write(lane("alpha", { done: `merged ${PR}` }));
+    expect((await record("BLOCK", "w:p1")).code).toBe(0);
+    expect(await readReviews(deps.stateDir)).toHaveLength(1);
+  });
+
   test("but not those of a lane whose name fits better", async () => {
     await deps.registry.write(lane("alpha"));
     await deps.registry.write(lane("alpha-login", { pane: "w:p2" }));

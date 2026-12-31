@@ -195,10 +195,12 @@ export const reviewReceipt = async (
     return refused(message(error), 1);
   }
   if (origin.headRefOid !== sha) return refused(`reviewed ${sha}, but the head is now ${origin.headRefOid ?? "unknown"}`, 5);
-  for (const lane of await lanesOfPane(deps.registry, callerPane)) {
-    const why = await authorship(deps, lane, pull, origin);
-    if (why !== undefined) return refused(`lane ${lane.key} made it and cannot review it: ${why}`, 5);
-  }
+  // A BLOCK only ever closes the gate, so even the lane's own one is kept.
+  if (verdict === "CLEAR")
+    for (const lane of await lanesOfPane(deps.registry, callerPane)) {
+      const why = await authorship(deps, lane, pull, origin);
+      if (why !== undefined) return refused(`lane ${lane.key} made it and cannot review it: ${why}`, 5);
+    }
 
   const review: Review = {
     at: new Date(deps.clock.now()).toISOString(),
