@@ -44,6 +44,9 @@
 
 ## 남은 일
 
+- 2026.12.31-2: 더 새로운 원본(kbsi 0.2.20 가지의 rezong-mode) 전수 대조 55묶음(STATUS-rezong2.md) 가운데 40여 건 반영. 결함 7(전달 판정, 입력 줄 보호, 증거 여러 개, 닫힌 레인 claim, 모르는 key, 주제 번호, {key} 훅), 부분 완료(partial-claimed·자동 이어 가기·정지 조건·report.json), 검토 기록·병합 관문(review-receipt/merge-gate, 자기 검토 거부 — 저장소 못 읽는 열린 레인 거부, BLOCK 은 기록), distill·runbook(lane-review 없는 동안 승인은 거부됨 — 다음 증분), 스레드 주소 한 꼴과 reply/thread-done, Discord·Slack 받기, 리드 inbox, macOS 메모리 압박 지표. 남긴 것: lane-review(R32-19), Slack 사용자 토큰 기능(R32-33, 하지 않음으로 기록), presence(R32-36·37), 발췌 거르기 보강(검토 D2)·threadDone 거르기(D5)·HERDR_PANE_ID 없는 기록 표시(D6)·lock GC 시험(D3)·tell --done 한도(D4). 실제 메신저·레인 왕복은 미확인.
+
+
 - 2026.12.31-1: 원본 rezong-mode 전수 대조(81묶음, .numaru 쪽 STATUS-rezong.md)에 따라 56개 차이를 넣었다. 결함 21개(레지스트리 경합, 신호 문법, adopt/close 의 남의 창, pause 거짓 성공, 감시 죽음, Discord 스레드, 재시도, inbound 여러 줄 등) 수정, 신호 cmd 의 폴더·2분 제한·url/sha256/JSON 신호, 안 올린 커밋이 있으면 자동 닫기 거부와 작업 폴더 제거, 보고가 리드 창에 닿는 relay, 활동/게시 시계 분리, 메신저 재시도·Slack 파일·스레드 관리 명령·react·typing, reopen/tell/sync --write, 새 문서(onboarding/writing)와 상시 규칙. 네 컴퓨터 초안(32커밋) + 통합 + 독립 검토(macpro1) 후 B1(탭째 닫기)을 고침. bun test 340/340, typecheck(TS 7.1.2) 깨끗. 실제 메신저·실제 레인 왕복은 이번에도 미확인. R31-70(Telegram 초안 흘리기)은 생략(사용처 없음), Discord presence 는 로드맵.
 
 

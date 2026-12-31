@@ -1,6 +1,6 @@
 {
   "name": "rezong",
-  "version": "2026.12.31-1",
+  "version": "2026.12.31-2",
   "description": "An always-on messenger coding agent: it takes requests over Slack, Telegram or Discord, runs each job in its own numaru (nmr) session inside a herdr tab, and closes a lane only when the done signals read back live.",
   "license": "MIT",
   "type": "module",
