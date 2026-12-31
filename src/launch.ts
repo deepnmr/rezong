@@ -3,10 +3,11 @@
 import { existsSync } from "node:fs";
 import { readFile, mkdir, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { configPath, envVar, fill, underHome, type RezongConfig } from "./config.ts";
 import type { Herdr } from "./herdr.ts";
+import { reportPath, reportShape } from "./lane-report.ts";
 import { Registry, REOPENED_NOTE, validKey, withStatus, type Lane } from "./registry.ts";
 import { parseDone } from "./signals.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
@@ -43,9 +44,10 @@ export const assembleBrief = (
     `Done signals: ${input.done}`,
     "Rezong checks these signals itself, at the moment of closing. One that does not hold keeps the lane open.",
     "",
-    `Tell the lead about progress and problems: ${cli} report ${input.key} --kind milestone|blocker|question|halted|done --text "..."`,
-    `Write down every step you finish: ${cli} checkpoint ${input.key} --step <id> --result <text> --evidence <path-or-url>`,
+    `Tell the lead about progress and problems: ${cli} report ${input.key} --kind milestone|partial|blocker|question|halted|done --text "..."`,
+    `Write down every step you finish: ${cli} checkpoint ${input.key} --step <id> --result <text> --evidence <path-or-url>, and --remote-effect <what> for everything it pushed, sent, published or changed elsewhere.`,
     `After a restart, ${cli} checkpoints ${input.key} shows what is already done: whatever it lists as pushed, sent or published must not happen twice.`,
+    `Before every claim write your report anew, as JSON, to ${reportPath(deps.config.stateDir, input.key)}: ${reportShape(input.key)}. externalEffects is true as soon as anything outside your own files was changed (pushed, sent, published, paid, deleted); ownerDecisions lists what only the owner can decide.`,
     `Before you claim, check every signal yourself. Once all of them hold, say so with: ${cli} claim-done ${input.key} --evidence "..." (once for each thing you can show)`,
     `Then rest for ${deps.config.closeAfterMin} minutes and start nothing new: the lane is closed after that. An objection or a failed check arrives here as a message; fix what it names and claim again, which starts the ${deps.config.closeAfterMin} minutes anew.`,
     `Work that is not pushed is turned back: tracked files with changes, or commits no remote has. If you make a git worktree, name it ${input.key} (its folder or its branch): it is checked before closing and removed after.`,
@@ -164,6 +166,7 @@ export const launchLane = async (
   const lanesDir = join(config.stateDir, "lanes");
   const briefPath = resolve(join(lanesDir, `${input.key}.brief.md`));
   await mkdir(lanesDir, { recursive: true });
+  await mkdir(dirname(reportPath(config.stateDir, input.key)), { recursive: true });
   await writeFile(briefPath, assembled);
 
   const prompt = `${config.launchKeywords}. You are the ${input.key} lane. Your job is written in ${briefPath}: read all of it, then carry it out.`;
@@ -315,6 +318,7 @@ export const reopenLane = async (
   if (input.dryRun === true) return { lines: [assembled, `ARGV ${JSON.stringify(argv)}`], code: 0 };
 
   const startMs = clock.now();
+  await mkdir(dirname(reportPath(config.stateDir, key)), { recursive: true });
   await writeFile(textPath, assembled);
   const { tabId, paneId } = await openTab(deps, key, lane.cwd);
   await registry.update(

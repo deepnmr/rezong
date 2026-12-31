@@ -94,7 +94,7 @@ test("dry run prints the assembled brief and the argv with the prompt as one ele
   expect(brief).toContain("C1:123");
   expect(brief).toContain("file /tmp/alpha-out.txt");
   expect(brief).toContain("checks these signals itself, at the moment of closing");
-  expect(brief).toContain(`bun ${CLI} report alpha --kind milestone|blocker|question|halted|done --text`);
+  expect(brief).toContain(`bun ${CLI} report alpha --kind milestone|partial|blocker|question|halted|done --text`);
   expect(brief).toContain(`bun ${CLI} checkpoint alpha --step <id> --result <text> --evidence <path-or-url>`);
   expect(brief).toContain(`bun ${CLI} checkpoints alpha`);
   expect(brief).toContain(`bun ${CLI} claim-done alpha --evidence`);
@@ -256,6 +256,8 @@ test("the footer tells the lane how a claim is settled", async () => {
   expect(brief).toContain("claim again");
   expect(brief).toContain("not pushed");
   expect(brief).toContain("name it alpha");
+  expect(brief).toContain(join(deps.config.stateDir, "reports", "alpha.json"));
+  expect(brief).toContain('"lane":"alpha"');
 });
 
 test("a lead pane given by environment is handed on, so the lane's reports find the lead", async () => {

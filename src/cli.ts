@@ -63,7 +63,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   pause: { usage: "pause <key> [--note TEXT]", desc: "deliver /goal pause and verify it on screen" },
   resume: { usage: "resume <key>", desc: "deliver /goal resume and verify it on screen" },
   report: {
-    usage: "report [<key>] --kind milestone|blocker|question|halted|done --text TEXT",
+    usage: "report [<key>] --kind milestone|partial|blocker|question|halted|done --text TEXT",
     desc: "append a lane report and bump its activity; a question or blocker is prompted to the lead",
   },
   checkpoint: {
@@ -156,7 +156,7 @@ const emit = (result: { lines: string[]; code: number }): number => {
   return result.code;
 };
 
-const REPORT_KINDS: readonly string[] = ["milestone", "blocker", "question", "halted", "done"];
+const REPORT_KINDS: readonly string[] = ["milestone", "partial", "blocker", "question", "halted", "done"];
 
 const main = async (argv: string[]): Promise<number> => {
   const cmd = argv[0];

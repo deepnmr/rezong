@@ -87,7 +87,7 @@ More work for a job that already had a lane goes to that lane, which still knows
 
 ## Reporting and checkpoints
 
-- `rezong report [<key>] --kind milestone|blocker|question|halted|done --text TEXT` appends
+- `rezong report [<key>] --kind milestone|partial|blocker|question|halted|done --text TEXT` appends
   to `<key>.reports.jsonl`, prints `[REPORT] <key> | <kind> | <text>` and bumps the lane's
   activity. Without `<key>` it is the open lane of the caller's pane; an unknown key is refused (exit 1),
   and the same holds for `checkpoint`. Lanes report milestones as they land, blockers and questions immediately.
@@ -102,6 +102,14 @@ More work for a job that already had a lane goes to that lane, which still knows
   (`ERROR` + exit 1, `CheckpointConflict`). Discipline: checkpoint after every step with a
   remote effect (push, publish, API write) and **check the checkpoints before repeating
   anything** - a remote effect must never run twice. `rezong checkpoints <key>` lists them.
+
+### The report file
+
+Before each claim the lane writes `<stateDir>/reports/<key>.json` (the footer shows path and shape): `lane`,
+`status` (`done|partial|blocked`), `summary`, `notDone`, `risks`, `pitfalls`, `externalEffects`,
+`ownerDecisions`, and if it likes `runbook`. Read it when a claim arrives: it says what is left, what went out and
+what the owner has to decide. It is the lane's word, not proof. An adopted lane has no footer: tell it the path,
+or let it write `report.json` beside the file its done signal names.
 
 ## Done: claim, object, close, watch
 

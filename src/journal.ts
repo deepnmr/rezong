@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { Registry } from "./registry.ts";
 
-export type ReportKind = "milestone" | "blocker" | "question" | "halted" | "done";
+export type ReportKind = "milestone" | "partial" | "blocker" | "question" | "halted" | "done";
 
 export type Report = { at: string; kind: ReportKind; text: string };
 

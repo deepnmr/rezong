@@ -75,6 +75,8 @@ test("report, checkpoint and checkpoints round-trip on the state dir", async () 
   expect(report.code).toBe(0);
   expect(report.out.trim()).toBe("[REPORT] k1 | milestone | halfway there");
 
+  expect((await run("report", "k1", "--kind", "partial", "--text", "3 of 5")).out.trim()).toBe("[REPORT] k1 | partial | 3 of 5");
+
   const first = await run("checkpoint", "k1", "--step", "s1", "--result", "ok", "--evidence", "e1");
   expect(first.code).toBe(0);
   expect(first.out).toContain("CHECKPOINT k1 s1 recorded");

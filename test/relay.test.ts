@@ -90,9 +90,9 @@ describe("reportLane", () => {
   });
 
   test("other kinds are recorded without a prompt", async () => {
-    for (const kind of ["milestone", "halted", "done"] as const) await reportLane(deps, "alpha", kind, "x");
+    for (const kind of ["milestone", "partial", "halted", "done"] as const) await reportLane(deps, "alpha", kind, "x");
     expect(world.prompts).toEqual([]);
-    expect(await deps.journal.reports("alpha")).toHaveLength(3);
+    expect(await deps.journal.reports("alpha")).toHaveLength(4);
   });
 
   test("without a lead pane, or from the lead's own pane, nothing is prompted", async () => {

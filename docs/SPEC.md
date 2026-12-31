@@ -120,7 +120,7 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
 ## Journals (`src/journal.ts`)
 
 - Reports: `<stateDir>/lanes/<key>.reports.jsonl`, lines `{at, kind, text}` with
-  `kind: milestone|blocker|question|halted|done`. `report(key, kind, text)` appends (fsync) and returns
+  `kind: milestone|partial|blocker|question|halted|done`. `report(key, kind, text)` appends (fsync) and returns
   the display line `[REPORT] <key> | <kind> | <text>`; it also bumps the lane's `lastActivityAt` when
   the lane exists.
 - The commands `report [<key>]` and `checkpoint [<key>]` refuse a key that is not registered (`REPORT_REFUSED` /
@@ -148,6 +148,25 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   events. Ids are 8 hex chars from a counter+time hash. `worklogAdd(title, source)`,
   `worklogNote(id, text)`, `worklogClose(id, result)`, `worklogList(openOnly)`,
   `worklogFind(substr)`.
+
+## The lane's report file (`src/lane-report.ts`)
+
+Before each claim a lane writes what it did as one JSON object to `<stateDir>/reports/<key>.json`; the footer of
+its brief names the path and the shape. `report.json` beside a `file` signal of the lane's done text is read too
+(or the signal's own file when that is its name); of several valid ones the newest counts.
+
+| field | |
+|---|---|
+| `lane` | the lane's key; a report of another lane, in a folder both use, is not taken |
+| `status` | `done`, `partial` or `blocked` |
+| `summary` | what was done |
+| `notDone` | list of texts, empty when nothing is left |
+| `externalEffects` | `true` when anything outside the lane's own files was changed (pushed, sent, published, paid, deleted) |
+| `risks`, `pitfalls`, `ownerDecisions` | lists of texts, may be missing |
+| `runbook` | optional list of steps worth keeping for the next job of this kind |
+
+`readLaneReport(lane, stateDir)` returns `{path, writtenAt, report}` or `{problem}`. A missing or wrong required
+field makes the whole report unusable; nothing is guessed. The done signals stay the only proof for a close.
 
 ## Done signals (`src/signals.ts`)
 
@@ -180,7 +199,7 @@ pull request); nothing is cached, and a check that throws is a failed check.
 2. Assemble the lane brief at `<stateDir>/lanes/<key>.brief.md`: the owner's brief verbatim, then a
    footer block that tells the lane its key, thread, done signals, how to report
    (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
-   (`rezong claim-done <key> --evidence ...`), how a claim is settled (check the signals yourself first, rest
+   (`rezong claim-done <key> --evidence ...`), where its report file goes and what is in it, how a claim is settled (check the signals yourself first, rest
    `closeAfterMin` minutes after it, fix and claim again after an objection or a failed check, unpushed work is
    turned back, a git worktree carries the lane's name), and that the lead pane is `leadPane`. The footer names the
    absolute CLI (`bun <abs cli.ts>`), and the env already carries `REZONG_CONFIG`/`REZONG_STATE_DIR`.
