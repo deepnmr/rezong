@@ -18,6 +18,7 @@ import { reactCommand, sendCommand, threadCommand, transcribeCommand, type Messe
 import { inboundLoop, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
+import { claimPartial, parseProgress } from "./partial.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
 import { reportLane } from "./relay.ts";
@@ -45,8 +46,8 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "give an open lane an answer, or a follow-up job with its own done signals",
   },
   "claim-done": {
-    usage: "claim-done [<key>] --evidence TEXT [--evidence TEXT ...]",
-    desc: "claim a lane done (key defaults to the lane owning HERDR_PANE_ID)",
+    usage: "claim-done [<key>] --evidence TEXT [--evidence TEXT ...] | claim-done [<key>] --partial --progress P/N --remaining TEXT [--remaining TEXT ...] [--evidence TEXT ...]",
+    desc: "claim a lane done, or with --partial a part of it (key defaults to the lane owning HERDR_PANE_ID)",
   },
   "object-done": {
     usage: "object-done <key> --reason TEXT [--reason TEXT ...]",
@@ -58,7 +59,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   },
   watch: {
     usage: "watch",
-    desc: "loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones",
+    desc: "loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones, send partly finished ones on",
   },
   pause: { usage: "pause <key> [--note TEXT]", desc: "deliver /goal pause and verify it on screen" },
   resume: { usage: "resume <key>", desc: "deliver /goal resume and verify it on screen" },
@@ -138,11 +139,11 @@ const numeric = (cmd: string, name: string, raw: string): number => {
   return value;
 };
 
-/** Every value of an option that may be given several times, joined; a blank one is mostly a shell mistake. */
-const joined = (cmd: string, values: readonly string[] | undefined, name: string): string => {
+/** Every value of an option that may be given several times; a blank one is mostly a shell mistake. */
+const filled = (cmd: string, values: readonly string[] | undefined, name: string): string[] => {
   if (values === undefined) throw new UsageError(`${cmd}: --${name} is required\n${usageOf(cmd)}`);
   if (values.some((value) => value.trim() === "")) throw new UsageError(`${cmd}: --${name} is blank\n${usageOf(cmd)}`);
-  return values.map((value) => value.trim()).join("; ");
+  return values.map((value) => value.trim());
 };
 
 const print = (lines: readonly string[]): void => {
@@ -194,7 +195,7 @@ const main = async (argv: string[]): Promise<number> => {
   const cliPath = fileURLToPath(import.meta.url);
   const host = realHost(spawnRunner, config.stateDir);
   const launchDeps: LaunchDeps = { config, herdr, registry, run: spawnRunner, clock, cliPath };
-  const flowDeps: FlowDeps = { config, herdr, registry, journal, clock, run: spawnRunner };
+  const flowDeps: FlowDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
   const monitorDeps: MonitorDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
   const heavyDeps: HeavyDeps = { config, clock, host };
   const opsDeps: OpsDeps = {
@@ -308,10 +309,26 @@ const main = async (argv: string[]): Promise<number> => {
     case "claim-done": {
       const { values, positionals } = parseCommand({
         args: rest,
-        options: { evidence: { type: "string", multiple: true } },
+        options: {
+          evidence: { type: "string", multiple: true },
+          partial: { type: "boolean" },
+          progress: { type: "string" },
+          remaining: { type: "string", multiple: true },
+        },
         allowPositionals: true,
       });
-      const result = await claimDone(flowDeps, positionals[0], joined(cmd, values.evidence, "evidence"), callerPane);
+      if (values.partial === true) {
+        const progress = parseProgress(need(cmd, values.progress, "progress"));
+        if (typeof progress === "string") throw new UsageError(`${cmd}: --progress ${progress}`);
+        const remaining = filled(cmd, values.remaining, "remaining");
+        const evidence = values.evidence && filled(cmd, values.evidence, "evidence").join("; ");
+        const given = { progress, remaining, ...(evidence !== undefined ? { evidence } : {}) };
+        return emit(await claimPartial(flowDeps, positionals[0], given, callerPane));
+      }
+      if (values.progress !== undefined || values.remaining !== undefined)
+        throw new UsageError(`${cmd}: --progress and --remaining belong to --partial\n${usageOf(cmd)}`);
+      const evidence = filled(cmd, values.evidence, "evidence").join("; ");
+      const result = await claimDone(flowDeps, positionals[0], evidence, callerPane);
       return emit(result);
     }
 

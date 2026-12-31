@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import { configPath, type RezongConfig } from "../src/config.ts";
 import { Herdr } from "../src/herdr.ts";
@@ -298,6 +298,35 @@ test("a claim recorded before readiness yields STARTUP_DONE", async () => {
   expect(lines[1]).toBe("STARTUP_DONE alpha");
 });
 
+test("a partial claim made during the startup check counts as started", async () => {
+  const state = setup();
+  const { registry, clock } = state;
+  state.deps.clock = {
+    now: clock.now,
+    sleep: async (ms) => {
+      clock.advance(ms);
+      const partial = { at: new Date(clock.now()).toISOString(), progress: { done: 1, total: 2 }, remaining: ["b"] };
+      await registry.update("alpha", (lane) => ({ ...lane, status: "partial-claimed", partial }));
+    },
+  };
+  const { lines, code } = await launchLane(state.deps, baseInput(state.briefFile));
+  expect([lines[1], code]).toEqual(["STARTUP_OK alpha w:p9", 0]);
+});
+
+test("reopen starts the time and the count of continuations anew", async () => {
+  const state = setup();
+  writeLaneSession(state.config, "alpha", START_MS - 3_600_000, false);
+  const at = new Date(START_MS - 60_000).toISOString();
+  const claim = { at, progress: { done: 1, total: 2 }, remaining: ["b"] };
+  const sent = { claimAt: at, at, progress: claim.progress, remaining: ["b"], text: "t", delivery: "delivered" as const };
+  await state.registry.write(closedLane({ partial: claim, continued: [sent, sent], pauseAsked: at }));
+  await reopenLane({ ...state.deps, clock: resumingClock(state, "active") }, followUp);
+  const lane = await state.registry.read("alpha");
+  expect(lane?.workSince).toBe(new Date(START_MS).toISOString());
+  expect(lane?.openedAt).toBe(new Date(START_MS - 3_600_000).toISOString());
+  expect([lane?.partial, lane?.continued, lane?.pauseAsked]).toEqual([undefined, undefined, undefined]);
+});
+
 test("a vanished pane without a claim yields STARTUP_ERROR with code 3", async () => {
   const state = setup();
   const { world, clock } = state;
@@ -375,6 +404,13 @@ test("adopt registers an existing agent pane and refuses an unknown one", async 
   expect(unknown.code).toBe(1);
   expect(unknown.lines.join("\n")).toContain("w:p99");
   expect(await registry.read("beta")).toBeNull();
+});
+
+test("adopt keeps the path of the brief absolute, since watch reads it from elsewhere", async () => {
+  const { deps, world, registry, briefFile } = setup();
+  world.panes.push({ pane_id: "w:p4", workspace_id: "w", agent: "pi", agent_status: "idle" });
+  await adoptLane(deps, { ...baseInput(relative(process.cwd(), briefFile)), pane: "w:p4" });
+  expect((await registry.read("alpha"))?.brief).toBe(briefFile);
 });
 
 const closedLane = (over: Partial<Lane> = {}): Lane => ({

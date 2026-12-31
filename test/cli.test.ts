@@ -112,6 +112,29 @@ test("claim-done keeps every --evidence and refuses a blank one", async () => {
   expect(JSON.parse(readFileSync(file, "utf8")).claim.evidence).toBe("sha abc; PR 12");
 });
 
+test("claim-done --partial needs progress and what is left; its options need --partial", async () => {
+  const file = register("k1");
+  for (const [args, said] of [
+    [["--partial", "--remaining", "footer"], "--progress is required"],
+    [["--partial", "--progress", "3/5"], "--remaining is required"],
+    [["--partial", "--progress", "3/5", "--remaining", " "], "--remaining is blank"],
+    [["--partial", "--progress", "5/5", "--remaining", "footer"], "leaves nothing open"],
+    [["--progress", "3/5", "--evidence", "e"], "belong to --partial"],
+  ] as const) {
+    const refused = await run("claim-done", "k1", ...args);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain(said);
+  }
+  const claimed = await run(
+    "claim-done", "k1", "--partial", "--progress", "3/5", "--remaining", "footer", "--remaining", "index", "--evidence", "sha abc",
+  );
+  expect(claimed.code).toBe(0);
+  expect(claimed.out).toStartWith("PARTIAL_CLAIMED k1 ");
+  const lane = JSON.parse(readFileSync(file, "utf8"));
+  expect(lane.status).toBe("partial-claimed");
+  expect(lane.partial).toMatchObject({ progress: { done: 3, total: 5 }, remaining: ["footer", "index"], evidence: "sha abc" });
+});
+
 test("report and checkpoint refuse an unknown key and write nothing", async () => {
   const report = await run("report", "typo", "--kind", "milestone", "--text", "hi");
   expect(report.code).toBe(1);

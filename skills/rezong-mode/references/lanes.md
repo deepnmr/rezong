@@ -2,7 +2,8 @@
 
 A lane is one job: a numaru session in its own herdr tab, tracked in the registry at
 `<stateDir>/lanes/<key>.json`. Keys match `/^[a-z0-9][a-z0-9-]{0,63}$/` and must not be
-`lead`. Lane statuses: `working | paused | done-claimed | not-done | closed`.
+`lead`. Lane statuses:
+`working | paused | done-claimed | partial-claimed | not-done | closed`.
 
 ## The brief file
 
@@ -68,6 +69,7 @@ More work for a job that already had a lane goes to that lane, which still knows
 |---|---|
 | open (`working`, `not-done`) | `rezong tell <key> --text "..." --done "..."` |
 | `paused` | `rezong resume <key>` when the owner lets it go on, then `tell` |
+| `partial-claimed` | `rezong tell <key> --text "..."`: you take over from `watch`; with `--done` it is new work |
 | `done-claimed` | `object-done` if the new wish shows the job is not finished; else let `watch` close it, then `reopen` |
 | `closed` | `rezong reopen <key> --text "..." --done "..."` |
 
@@ -134,6 +136,8 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
   for each claim older than `closeAfterMin`, verifies - ok -> close and `LANE_CLOSED <key>`,
   fail -> status `not-done`, lane prompted with the failing signals,
   `LANE_NOT_DONE <key> <signal> delivery=<outcome>`.
+- `rezong claim-done [<key>] --partial --progress P/N --remaining TEXT [--remaining TEXT ...]` -> part of the job is
+  finished, status `partial-claimed`. See "Partial claims".
 - Unpushed work (changed tracked files, commits on no remote) in the lane's git folder prints
   `UNPUSHED <key> <path> -> <reason>`. `watch` sends the lane back to push it; `rezong close`
   closes anyway, so read that line first. When the changes are not the lane's, close by hand.
@@ -142,13 +146,35 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
 - A closed lane takes its tab with it, an adopted one only its own pane (after a `reopen` it has a tab of its own). Git worktrees named
   after the lane are removed when clean (`WORKTREE_REMOVED`), else kept (`WORKTREE_KEPT ...`).
 
+## Partial claims
+
+A lane that cannot finish everything claims the part it has, names each thing left and rests. `rezong watch` prints
+`LANE_PARTIAL_CLAIMED <key> pane=<pane> progress=P/N remaining=[...]` and, once the lane rests, sends it on with only
+those items: `LANE_CONTINUED <key> <n>/<max> progress=P/N delivery=<outcome>`. At most `continueMax` times (2) and
+within `continueMaxHours` (3) for one piece of work; `reopen` and `tell --done` start both anew.
+
+| line | the lead does |
+|---|---|
+| `LANE_PARTIAL_CLAIMED` | tell the thread what is finished and what is left; put items marked `owner:` to the owner |
+| `LANE_CONTINUED ... delivery=unconfirmed` | look at the pane: the text may not have been taken |
+| `LANE_CONTINUE_WAITS <key> <reasons>` | nothing: it goes on by itself when the host has room |
+| `LANE_PARTIAL_HELD <key> <reason>` | it is yours now. Read the report file, then `tell`, ask the owner, or `pause` |
+
+`watch` holds a lane when going on by itself could do harm or lead nowhere: no progress, the same items as before, the
+limits, no usable report, something already changed outside (a push, a mail), a brief that forbids another try, only
+owner's items left, a text that did not arrive, a pause that was never confirmed. It says so once.
+
+To keep a job from being continued by itself, write `Do not retry.` into its brief.
+
 ## Pause and resume
 
 `rezong pause <key> [--note]` / `rezong resume <key>` deliver `/goal pause` / `/goal resume`
 via `herdr agent prompt --wait`, then confirm on screen (within 8 reads, 700 ms apart) by one
 more line than before: `Goal paused.` / `Goal resumed.`, or `No active goal.` (also confirmed -
-nothing to pause; such a lane cannot wake itself). Only `working` and `not-done` lanes can be
-paused; a claimed lane is refused (exit 2): object to the claim first. Confirmed pause sets
+nothing to pause; such a lane cannot wake itself). `working`, `not-done` and `partial-claimed` lanes can be
+paused; a lane that claimed all of its job is refused (exit 2): object to the claim first. A paused lane is never
+continued by `watch`, and a partial claim it makes counts only after `resume`. The same holds after an unverified
+pause, until you pause it again or `resume` it. Confirmed pause sets
 status `paused` (remembering `pausedFrom`) and sends one `escape` when a turn is running.
 Confirmed resume restores `pausedFrom` (default `working`) and resets activity. Unconfirmed or
 not delivered: previous status kept, `PAUSE_UNVERIFIED`/`RESUME_UNVERIFIED`, exit 3.

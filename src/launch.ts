@@ -11,6 +11,7 @@ import { reportPath, reportShape } from "./lane-report.ts";
 import { Registry, REOPENED_NOTE, validKey, withStatus, type Lane } from "./registry.ts";
 import { parseDone } from "./signals.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
+import { withNewWork } from "./partial.ts";
 import { goalActive, laneGoalActive, laneSessionId, sessionDirFor, sessionText } from "./sessions.ts";
 import type { Clock, Runner } from "./types.ts";
 
@@ -49,7 +50,8 @@ export const assembleBrief = (
     `After a restart, ${cli} checkpoints ${input.key} shows what is already done: whatever it lists as pushed, sent or published must not happen twice.`,
     `Before every claim write your report anew, as JSON, to ${reportPath(deps.config.stateDir, input.key)}: ${reportShape(input.key)}. externalEffects is true as soon as anything outside your own files was changed (pushed, sent, published, paid, deleted); ownerDecisions lists what only the owner can decide.`,
     `Before you claim, check every signal yourself. Once all of them hold, say so with: ${cli} claim-done ${input.key} --evidence "..." (once for each thing you can show)`,
-    `Then rest for ${deps.config.closeAfterMin} minutes and start nothing new: the lane is closed after that. An objection or a failed check arrives here as a message; fix what it names and claim again, which starts the ${deps.config.closeAfterMin} minutes anew.`,
+    `If you can finish only a part, claim that part: ${cli} claim-done ${input.key} --partial --progress <finished>/<all> --remaining "..." (once for each thing left; begin it with "owner:" when only the owner can settle it). Then rest: what is left comes back to you as a message, or the lead decides.`,
+    `After a full claim rest for ${deps.config.closeAfterMin} minutes and start nothing new: the lane is closed after that. An objection or a failed check arrives here as a message; fix what it names and claim again, which starts the ${deps.config.closeAfterMin} minutes anew.`,
     `Work that is not pushed is turned back: tracked files with changes, or commits no remote has. If you make a git worktree, name it ${input.key} (its folder or its branch): it is checked before closing and removed after.`,
   ];
   if (deps.config.leadPane !== "") lines.push("", `The lead pane is ${deps.config.leadPane}.`);
@@ -228,6 +230,10 @@ const awaitStartup = async (
       lines.push(`STARTUP_DONE ${key}`);
       return { lines, code: 0 };
     }
+    if (current?.partial) {
+      lines.push(`STARTUP_OK ${key} ${paneId}`);
+      return { lines, code: 0 };
+    }
     const panes = await herdr.panes();
     if (!panes.some((pane) => pane.paneId === paneId)) {
       lines.push(`STARTUP_ERROR ${key}: pane gone`);
@@ -321,17 +327,19 @@ export const reopenLane = async (
   await mkdir(dirname(reportPath(config.stateDir, key)), { recursive: true });
   await writeFile(textPath, assembled);
   const { tabId, paneId } = await openTab(deps, key, lane.cwd);
-  await registry.update(
-    key,
-    ({ claim: _claim, pausedFrom: _from, pausedWork: _work, lastNudgeAt: _nudge, claimAnnounced: _said, ...kept }) => ({
-      ...withStatus(kept, "working", REOPENED_NOTE, new Date(startMs).toISOString()),
+  const startIso = new Date(startMs).toISOString();
+  await registry.update(key, (fresh) => {
+    const { claim: _claim, pausedFrom: _from, pausedWork: _work, lastNudgeAt: _nudge, claimAnnounced: _said, ...kept } =
+      withNewWork(fresh, startIso);
+    return {
+      ...withStatus(kept, "working", REOPENED_NOTE, startIso),
       done,
       pane: paneId,
       tab: tabId,
       session,
       lastActivityAt: startMs,
-    }),
-  );
+    };
+  });
   await herdr.run(paneId, argv);
 
   // The goal of the time before may still stand as active, so only a file that went on counts.
@@ -361,7 +369,7 @@ export const adoptLane = async (
     key: input.key,
     title: input.title,
     ...(input.thread !== undefined ? { thread: input.thread } : {}),
-    brief: input.brief,
+    brief: resolve(input.brief),
     done: input.done,
     cwd: agent.cwd ?? config.defaultCwd,
     model: config.defaultModel,

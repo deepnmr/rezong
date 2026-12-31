@@ -14,6 +14,8 @@
   "nudgeAfterMin": 15,
   "postAfterMin": 20,
   "closeAfterMin": 5,
+  "continueMax": 2,
+  "continueMaxHours": 3,
   "heavySlots": 2,
   "heavyMaxLoad": 80,
   "deadPanePatterns": ["has stopped", "no suitable jobs"],

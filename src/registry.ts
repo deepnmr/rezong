@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { hostname } from "node:os";
 import { join } from "node:path";
 
-export type LaneStatus = "working" | "paused" | "done-claimed" | "not-done" | "closed";
+export type LaneStatus = "working" | "paused" | "done-claimed" | "partial-claimed" | "not-done" | "closed";
 
 /** What the last close proved, and what became of the tab: `open` when closing it failed. */
 export type Receipt = {
@@ -13,6 +13,32 @@ export type Receipt = {
   /** What `hooks.threadDone` failed with. */
   hookError?: string;
   note?: string;
+};
+
+/** `done` of `total` parts of a job are finished. */
+export type Progress = { done: number; total: number };
+
+export type PartialClaim = {
+  at: string;
+  progress: Progress;
+  /** What is left; an item that starts with `owner:` waits for the owner. */
+  remaining: string[];
+  evidence?: string;
+  announced?: boolean;
+  /** `watch` said that the host has no room to go on. */
+  waiting?: boolean;
+  /** Why `watch` left it to the lead. */
+  held?: string;
+};
+
+/** One time `watch` sent a lane on with what was left; without `delivery` it is being sent, or its sender died. */
+export type Continuation = {
+  claimAt: string;
+  at: string;
+  progress: Progress;
+  remaining: string[];
+  text: string;
+  delivery?: "delivered" | "unconfirmed" | "failed";
 };
 
 export type Lane = {
@@ -28,8 +54,15 @@ export type Lane = {
   session?: string; // numaru session id
   openedAt: string; // ISO
   status: LaneStatus;
-  pausedFrom?: "working" | "not-done";
+  pausedFrom?: "working" | "not-done" | "partial-claimed";
   claim?: { at: string; evidence: string };
+  partial?: PartialClaim;
+  /** The continuations of the present work. */
+  continued?: Continuation[];
+  /** When the present work began, if later than `openedAt`: set by `reopen` and `tell --done`. */
+  workSince?: string;
+  /** When a pause was asked for that is not confirmed yet. */
+  pauseAsked?: string;
   receipt?: Receipt;
   objection?: { at: string; reason: string };
   lastActivityAt: number; // ms; set by launch, report, resume, an agent seen working

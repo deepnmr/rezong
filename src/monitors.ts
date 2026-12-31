@@ -237,15 +237,25 @@ export const guardTick = async (
   return { lines, next: { alert, busy } };
 };
 
-/** Launch admission: HOLD on low memory, low disk or when no pane is left under panesMax; CPU load never holds. */
-export const canLaunch = async (deps: MonitorDeps): Promise<{ lines: string[]; code: 0 | 4 }> => {
+/** Why the host has no room for `newPanes` more panes at work: low memory, low disk, too many panes. */
+export const roomReasons = async (
+  deps: Pick<MonitorDeps, "config" | "herdr" | "host">,
+  newPanes: 0 | 1,
+): Promise<string[]> => {
   const sample = await deps.host();
   const paneCount = (await deps.herdr.panes()).length;
   const { guard } = deps.config;
   const reasons: string[] = [];
   if (sample.memFreePct < guard.memFreeMinPct) reasons.push(`mem ${sample.memFreePct}%<${guard.memFreeMinPct}%`);
   if (sample.diskFreeGb < guard.diskFreeMinGb) reasons.push(`disk ${sample.diskFreeGb}GB<${guard.diskFreeMinGb}GB`);
-  if (guard.panesMax > 0 && paneCount >= guard.panesMax) reasons.push(`panes ${paneCount}>=${guard.panesMax}`);
+  if (guard.panesMax > 0 && paneCount + newPanes > guard.panesMax)
+    reasons.push(`panes ${paneCount}${newPanes > 0 ? ">=" : ">"}${guard.panesMax}`);
+  return reasons;
+};
+
+/** Launch admission: HOLD on low memory, low disk or when no pane is left under panesMax; CPU load never holds. */
+export const canLaunch = async (deps: MonitorDeps): Promise<{ lines: string[]; code: 0 | 4 }> => {
+  const reasons = await roomReasons(deps, 1);
   return reasons.length > 0 ? { lines: [`HOLD ${reasons.join(", ")}`], code: 4 } : { lines: ["CAN_LAUNCH"], code: 0 };
 };
 

@@ -43,6 +43,8 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | sessionsDir | `~/.numaru/agent/sessions` | numaru session store, for the goal check and session ids |
 | nudgeAfterMin / postAfterMin | `15` / `20` | freshness thresholds |
 | closeAfterMin | `5` | minutes between a done claim and the automatic close in `watch` |
+| continueMax | `2` | how often `watch` sends a lane on after a partial claim, per piece of work |
+| continueMaxHours | `3` | no automatic continuation later than this after the work began |
 | heavySlots | `2` | concurrent `heavy` jobs |
 | heavyMaxLoad | `80` | no new heavy job above this 1-minute load |
 | deadPanePatterns | `["has stopped","no suitable jobs"]` | screen substrings that mark a dead agent pane, in any letter case |
@@ -91,9 +93,20 @@ type Lane = {
   pane: string; tab: string;                        // herdr ids
   session?: string;                                 // numaru session id
   openedAt: string;                                 // ISO
-  status: "working" | "paused" | "done-claimed" | "not-done" | "closed";
-  pausedFrom?: "working" | "not-done";
+  status: "working" | "paused" | "done-claimed" | "partial-claimed" | "not-done" | "closed";
+  pausedFrom?: "working" | "not-done" | "partial-claimed";
   claim?: { at: string; evidence: string };
+  partial?: {                                       // the last partial claim
+    at: string; progress: { done: number; total: number }; remaining: string[]; evidence?: string;
+    announced?: boolean; waiting?: boolean;         // watch has printed it; ... that the host is full
+    held?: string;                                  // why watch left it to the lead
+  };
+  continued?: {                                     // what watch sent for the present work
+    claimAt: string; at: string; progress: { done: number; total: number }; remaining: string[]; text: string;
+    delivery?: "delivered" | "unconfirmed" | "failed"; // absent: being sent, or its sender died
+  }[];
+  workSince?: string;                               // when the present work began, if later than openedAt
+  pauseAsked?: string;                              // a pause that is not confirmed yet
   receipt?: Receipt;                                // of the last close
   objection?: { at: string; reason: string };
   lastActivityAt: number;                           // ms; set by launch, report, resume, an agent seen working
@@ -214,6 +227,7 @@ pull request); nothing is cached, and a check that throws is a failed check.
    `{prompt}` argument.
 6. Startup check, polling every 10 s until `startupWaitSeconds` from the start (first poll after 15 s):
    - the lane claimed done (registry `claim` set) -> `STARTUP_DONE <key>` (exit 0);
+   - the lane claimed a part (registry `partial` set) -> `STARTUP_OK <key> <pane>` (exit 0);
    - pane vanished and no claim -> `STARTUP_ERROR <key>: pane gone` (exit 3);
    - agent status `idle|working|blocked` AND the numaru goal for this lane is active -> `STARTUP_OK <key> <pane>` (exit 0);
    - the agent is not `working` and one of the last 20 screen lines names a known start failure (missing module or
@@ -223,7 +237,8 @@ pull request); nothing is cached, and a check that throws is a failed check.
    Every outcome is also printed as `LAUNCHED <key> pane=<p> tab=<t>` first.
 
 `adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]` registers an existing agent
-pane as a lane (status working, tab from the agent list when known) without starting anything.
+pane as a lane (status working, tab from the agent list when known) without starting anything. The path of the
+brief is stored absolute, since `watch` reads it from another folder.
 
 `reopen <key> [--text TEXT] [--done TEXT] [--dry-run]` opens a closed or stopped lane again on its recorded
 session (else the one with the lane marker), in a new tab:
@@ -235,7 +250,8 @@ session (else the one with the lane marker), in a new tab:
 2. `<stateDir>/lanes/<key>.reopen.md` gets the text (for a stopped lane by default: compare the checkpoints with
    the real state, then go on), the path of the first brief and the footer of `launch`. `lane.brief` stays.
 3. The lane gets the new pane and tab, the new done text, status `working` with the note `reopened`; `claim`,
-   `claimAnnounced`, `pausedFrom`, `pausedWork` and `lastNudgeAt` go. From now on it owns its tab, adopted or not. `reopenCommand` runs in the tab.
+   `claimAnnounced`, `pausedFrom`, `pausedWork`, `lastNudgeAt`, `partial`, `continued` and `pauseAsked` go, and
+   `workSince` is now (`openedAt` stays). From now on it owns its tab, adopted or not. `reopenCommand` runs in the tab.
 4. `REOPENED <key> pane=<p> tab=<t> session=<id>`, then the startup check of `launch`. The goal counts only once
    the session file has grown, because the goal of the time before may still stand there as active,
    and a start failure only when the line is not already in that file.
@@ -286,8 +302,10 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   pane with the reason and prints `OBJECTED <key> delivery=<outcome>`. After the window it is refused (exit 2),
   and so is a closed lane (`OBJECT_REFUSED <key> closed`, exit 1).
 - `tell <key> --text TEXT [--done TEXT]` (`src/tell.ts`): prompts an open lane, for answers and follow-up jobs.
-  Refused (exit 1) for unknown, `closed`, `paused` and `done-claimed` lanes and done-syntax errors. `--done`
-  replaces the lane's signals (status `working`) before the text goes out, and the text names them. Delivered:
+  Refused (exit 1) for unknown, `closed`, `paused` and `done-claimed` lanes, for one that `watch` is sending on at
+  this moment, and for done-syntax errors. `--done` replaces the lane's signals (status `working`) before the text
+  goes out, and the text names them; it is new work, so `workSince` is now and `partial` and `continued` go. A
+  `partial-claimed` lane becomes `working` before the text, so that `watch` does not speak to it as well. Delivered:
   `TOLD <key> <state>`, `lastActivityAt` set. Otherwise `TELL_UNVERIFIED <key> <reason>`, exit 3, with the new
   signals kept.
 - `close <key> [--note TEXT]`: refuses a closed lane (`CLOSE_REFUSED <key> closed`, exit 1), else re-verifies
@@ -305,6 +323,37 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
   prompt the lane with the failing signals, print `LANE_NOT_DONE <key> <signal> delivery=<outcome>`. Also prints
   `LANE_DONE_CLAIMED <key> pane=<pane> closes=<time> evidence=<JSON string>` once when a new claim appears.
   A lane whose check breaks prints `LANE_CHECK_FAIL <key> <error>`; the lanes after it are still looked at.
+
+### Partial claims (`src/partial.ts`)
+
+`claim-done [<key>] --partial --progress P/N --remaining TEXT [--remaining TEXT ...] [--evidence TEXT ...]` says that P
+of N parts are finished (0 <= P < N) and names every item left; one that starts with `owner:` waits for the owner.
+Status `partial-claimed`, a full claim is taken back, `PARTIAL_CLAIMED <key> <at> progress=P/N remaining=<count>`.
+A `paused` lane stays paused (the line ends in ` paused`, `pausedFrom` becomes `partial-claimed`): the claim counts
+from the resume on. A closed lane is refused. `--progress` and `--remaining` without `--partial` are a usage error.
+
+For each `partial-claimed` lane `watch`:
+
+1. prints `LANE_PARTIAL_CLAIMED <key> pane=<pane> progress=P/N remaining=<JSON list>[ evidence=<JSON string>]` once;
+2. waits while the agent is `working` (the claim is made inside a turn) or a pause is under way;
+3. leaves the lane to the lead when one of these holds, prints `LANE_PARTIAL_HELD <key> <reason>` once, and does
+   nothing more about this claim: `continueMax` continuations were sent; more than `continueMaxHours` since
+   `workSince`, else `openedAt` (time spent paused counts); P is 0; P is not above that of the last continuation; the
+   same items are left as then (order, case and spacing aside); every item left is the owner's (`owner:`, or listed in
+   the report's `ownerDecisions`); the brief, or the text of the last `reopen`, forbids another try (`do not retry`,
+   `no retries`, `재시도 금지` and the like; rezong's footer does not count) or cannot be read; a checkpoint since the
+   work began has `remoteEffects`; the report file is missing, unusable, older than the last continuation or the work,
+   not of status `partial`, or has `externalEffects`; a pause was asked for more than a minute ago and never confirmed;
+   an earlier watch died while sending, so that the text may have arrived;
+4. waits for a later tick when memory or disk is below the `guard` limits or more than `panesMax` panes are open,
+   printing `LANE_CONTINUE_WAITS <key> <reasons>` once. Unlike `can-launch` this asks for no free pane: the lane has one;
+5. sends the lane its items without the owner's, status `working`, `LANE_CONTINUED <key> <n>/<continueMax>
+   progress=P/N delivery=<outcome>`. The text and its outcome are kept in `continued`. A `failed` delivery counts, the
+   status stays, and the lane is held.
+
+The registry lock is given up after 10 s, so it is not held while a text goes out. Instead the entry in `continued`
+is written first, without `delivery`, under the lock and only when the claim is still the same and no `pauseAsked` is
+set. For a minute such an entry means "being continued": `pause` waits for it and `tell` is refused.
 
 Commands that run on (`watch` and every `--loop`, `src/loop.ts`) survive a failing tick: it prints
 `TICK_FAIL <command> <error>`, once for the same error in a row, and the next tick comes at its time. A single
@@ -329,8 +378,12 @@ there is none, the worktree the `cwd` itself is in. No repository, no such folde
 ## Pause (`src/pause.ts`)
 
 `pause <key> [--note]` / `resume <key>`: deliver `/goal pause` (resp. `/goal resume`) via
-`prompt` of the herdr adapter. Only a `working` or `not-done` lane is paused; `done-claimed` and `closed` are
-refused (`PAUSE_REFUSED <key> <status>`, exit 2), since a resume would lose the claim. Confirmation: the last 200
+`prompt` of the herdr adapter. Only a `working`, `not-done` or `partial-claimed` lane is paused; `done-claimed` and
+`closed` are refused (`PAUSE_REFUSED <key> <status>`, exit 2), since a resume would lose the claim. The pause always
+wins over an automatic continuation: `pauseAsked` is written under the lock before anything is sent, a continuation
+that is on its way is waited for, and `/goal pause` goes out after it. `pauseAsked` goes with the confirmation, with
+`resume` (also of a lane that is not paused), `reopen`, `tell --done`, or a `tell` to a `partial-claimed` lane; until
+then the lane is not continued. Confirmation: the last 200
 screen lines are read before sending, and within 8 reads after it (700 ms apart) one of the whole lines
 `Goal paused.` / `Goal resumed.` (numaru) or `No active goal.` (nothing to pause -> also confirmed; such a lane
 cannot wake itself) must be there once more than before; an old line proves nothing. Confirmed pause: status
@@ -448,14 +501,14 @@ API error string. Errors never show the bot token of a Telegram address.
   agent panes (in the watched workspaces, not ignored, not the lead) that no open lane owns. Only `--write`
   changes anything: it records the session ids found and prints `SESSION_SAVED <key> <id>` for each new one.
 - `boot`: read-only after a restart: config and state paths, lane table with last report per lane that is not closed,
-  pending claims with their age, and the `sync` drift lines. Exit 1 when state or config is unreadable.
+  pending claims with their age (`CLAIM <key> <n>m`, `PARTIAL <key> P/N <n>m[ held: <reason>]`), and the `sync` drift lines. Exit 1 when state or config is unreadable.
 - `catalog [cmd]`: list commands or print one usage block.
 
 ## CLI contract
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
+(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
 `UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `PROMPT_DEFERRED`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`,

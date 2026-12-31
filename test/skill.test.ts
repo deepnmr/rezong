@@ -14,7 +14,7 @@ const patterns = async (): Promise<Record<string, string>> => {
 describe("the monitors the lead starts", () => {
   const cases: Record<string, { wakes: string[]; silent: string[] }> = {
     watch: {
-      wakes: ["REPORT a | question | q", "LANE_DONE_CLAIMED a", "LANE_CLOSED a", "LANE_NOT_DONE a s", "PROMPT_FAIL w:p1 e",
+      wakes: ["REPORT a | question | q", "LANE_DONE_CLAIMED a", "LANE_CLOSED a", "LANE_NOT_DONE a s", "LANE_PARTIAL_CLAIMED a", "LANE_PARTIAL_HELD a w", "LANE_CONTINUED a 1/2", "LANE_CONTINUE_WAITS a mem", "PROMPT_FAIL w:p1 e",
         "HOOK_FAIL a threadDone exit 1", "LANE_CHECK_FAIL a e", "TICK_FAIL watch e", "WORKTREE_KEPT a /w -> e"],
       silent: ["SIGNAL OK cmd true -> exit 0", "CLOSED a {}"],
     },

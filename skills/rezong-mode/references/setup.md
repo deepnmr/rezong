@@ -57,6 +57,8 @@ defaults (JSON has no comments, so the explanation follows below):
   "nudgeAfterMin": 15,
   "postAfterMin": 20,
   "closeAfterMin": 5,
+  "continueMax": 2,
+  "continueMaxHours": 3,
   "heavySlots": 2,
   "heavyMaxLoad": 80,
   "deadPanePatterns": ["has stopped", "no suitable jobs"],
@@ -91,6 +93,8 @@ Key by key (defaults in parentheses):
   before a lane is nudged, resp. before its latest report is posted to the thread.
 - `closeAfterMin` (`5`): minutes between a done claim and the automatic close in `watch`;
   also the object-done window.
+- `continueMax` (`2`) / `continueMaxHours` (`3`): how often, and until how long after the work began,
+  `watch` sends a lane on by itself after a partial claim. `continueMax` `0` leaves every one to the lead.
 - `heavySlots` (`2`) / `heavyMaxLoad` (`80`): concurrent `heavy` jobs and the 1-minute load
   above which no new one starts.
 - `deadPanePatterns` (`["has stopped","no suitable jobs"]`): screen substrings that mark a

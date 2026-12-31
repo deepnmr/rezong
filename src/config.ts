@@ -80,6 +80,8 @@ const SETTINGS = {
   nudgeAfterMin: amount(15),
   postAfterMin: amount(20),
   closeAfterMin: amount(5),
+  continueMax: amount(2),
+  continueMaxHours: amount(3),
   hooks: commands("threadReply", "threadDone", "transcribe"),
   // the host
   heavySlots: amount(2),

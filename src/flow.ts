@@ -4,6 +4,8 @@ import { Herdr } from "./herdr.ts";
 import { Journal } from "./journal.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
 import { runTicks } from "./loop.ts";
+import type { MonitorDeps } from "./monitors.ts";
+import { continueLane } from "./partial.ts";
 import { Registry, REOPENED_NOTE, withStatus, type Lane, type Receipt } from "./registry.ts";
 import { announceReports, redact } from "./relay.ts";
 import { parseDone, verify, type Check } from "./signals.ts";
@@ -19,6 +21,8 @@ export type FlowDeps = {
   run: Runner;
   exists?: (path: string) => Promise<boolean>;
   http?: Http;
+  /** The host sampler; the real one when absent. */
+  host?: MonitorDeps["host"];
 };
 
 export type FlowResult = { lines: string[]; code: 0 | 1 | 2 };
@@ -40,7 +44,7 @@ export const claimDone = async (
   if (typeof lane === "string") return { lines: [`CLAIM_REFUSED ${lane}`], code: 1 };
 
   const at = iso(deps.clock.now());
-  const claimed = await deps.registry.update(lane.key, (fresh) =>
+  const claimed = await deps.registry.update(lane.key, ({ partial: _partial, ...fresh }) =>
     fresh.status === "closed"
       ? null
       : { ...withStatus(fresh, "done-claimed", undefined, at), claim: { at, evidence }, claimAnnounced: false },
@@ -242,7 +246,7 @@ const runThreadDone = async (deps: FlowDeps, lane: Lane, text: string): Promise<
   return said === "" ? `exit ${code}` : `exit ${code}: ${said}`;
 };
 
-/** One watch pass: announce fresh claims, auto-close ripe ones, flag failing ones. */
+/** One watch pass: announce fresh claims, auto-close ripe ones, flag failing ones, send partly finished lanes on. */
 export const watchTick = async (deps: FlowDeps, nowMs: number): Promise<string[]> => {
   const lines: string[] = [];
   for (const lane of await deps.registry.list()) {
@@ -257,6 +261,7 @@ export const watchTick = async (deps: FlowDeps, nowMs: number): Promise<string[]
 };
 
 const watchLane = async (deps: FlowDeps, lane: Lane, nowMs: number, lines: string[]): Promise<void> => {
+  if (lane.status === "partial-claimed") return continueLane(deps, lane, nowMs, lines);
   if (lane.status !== "done-claimed" || !lane.claim) return;
 
   const claimAt = Date.parse(lane.claim.at);

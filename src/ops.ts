@@ -104,11 +104,13 @@ export const bootLines = async (deps: OpsDeps): Promise<{ lines: string[]; code:
       lines.push(report ? `LAST ${lane.key} | ${report.kind} | ${report.text}` : `LAST ${lane.key} | none`);
     }
     const now = deps.clock.now();
-    for (const lane of lanes) {
-      if (lane.status !== "done-claimed" || !lane.claim) continue;
-      const claimAt = Date.parse(lane.claim.at);
-      const minutes = Number.isFinite(claimAt) ? Math.max(0, Math.floor((now - claimAt) / MINUTE)) : 0;
-      lines.push(`CLAIM ${lane.key} ${minutes}m`);
+    const age = (at: string): string => `${Math.max(0, Math.floor((now - Date.parse(at)) / MINUTE)) || 0}m`;
+    for (const { key, status, claim, partial } of lanes) {
+      if (status === "done-claimed" && claim) lines.push(`CLAIM ${key} ${age(claim.at)}`);
+      if (status === "partial-claimed" && partial) {
+        const { done, total } = partial.progress;
+        lines.push(`PARTIAL ${key} ${done}/${total} ${age(partial.at)}${partial.held !== undefined ? ` held: ${partial.held}` : ""}`);
+      }
     }
   } catch (error) {
     lines.push(`ERROR ${error instanceof Error ? error.message : String(error)}`);

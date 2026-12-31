@@ -24,6 +24,7 @@ test("a missing config file yields the defaults with numaru paths", async () => 
   expect(c.sessionsDir).toBe("/home/ana/.numaru/agent/sessions");
   expect(c.stateDir).toBe("/home/ana/.rezong/state");
   expect(c.guard.panesMax).toBe(20);
+  expect([c.continueMax, c.continueMaxHours]).toEqual([2, 3]);
 });
 
 test("file values win, unknown keys are ignored, wrong types fall back, ~ expands", async () => {

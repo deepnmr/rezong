@@ -1,4 +1,5 @@
 import type { FlowDeps } from "./flow.ts";
+import { continuationSent, withoutPauseRequest } from "./partial.ts";
 import { withStatus, type LaneStatus } from "./registry.ts";
 
 export type PauseResult = { lines: string[]; code: 0 | 2 | 3 };
@@ -43,26 +44,37 @@ const goalCommand = async (
   }
 };
 
-const pausable = (status: LaneStatus): status is "working" | "not-done" =>
-  status === "working" || status === "not-done";
+const pausable = (status: LaneStatus): status is "working" | "not-done" | "partial-claimed" =>
+  status === "working" || status === "not-done" || status === "partial-claimed";
 
-/** Delivers `/goal pause` and marks the lane paused only after the pane screen confirms it. */
+/**
+ * Delivers `/goal pause` and marks the lane paused only after the pane screen confirms it. The request is
+ * written down first and stays until it is confirmed or taken back, so that `watch` cannot wake the lane.
+ */
 export const pauseLane = async (deps: FlowDeps, key: string, note?: string): Promise<PauseResult> => {
   const lane = await deps.registry.read(key);
   if (!lane) return { lines: [`PAUSE_REFUSED ${key} unknown lane`], code: 2 };
   if (lane.status === "paused") return { lines: [`PAUSED ${key} already`], code: 0 };
   if (!pausable(lane.status)) return { lines: [`PAUSE_REFUSED ${key} ${lane.status}`], code: 2 };
 
+  let found: LaneStatus = lane.status;
+  await deps.registry.update(key, (fresh) => {
+    found = fresh.status;
+    return pausable(found) ? { ...fresh, pauseAsked: iso(deps.clock.now()) } : null;
+  });
+  if (!pausable(found)) return { lines: [`PAUSE_REFUSED ${key} ${found}`], code: 2 };
+  await continuationSent(deps, key);
+
   const doubt = await goalCommand(deps, lane.pane, "/goal pause", ["Goal paused.", "No active goal."]);
   if (doubt !== undefined) return { lines: [`PAUSE_UNVERIFIED ${key} ${doubt}`], code: 3 };
 
-  let found: LaneStatus = lane.status;
-  const paused = await deps.registry.update(key, ({ pausedWork: _pausedWork, ...fresh }) => {
+  const paused = await deps.registry.update(key, (asked) => {
+    const { pausedWork: _pausedWork, ...fresh } = withoutPauseRequest(asked);
     found = fresh.status;
-    if (!pausable(fresh.status)) return null;
+    if (!pausable(fresh.status)) return fresh;
     return { ...withStatus(fresh, "paused", note, iso(deps.clock.now())), pausedFrom: fresh.status };
   });
-  if (!paused) return { lines: [`PAUSE_REFUSED ${key} ${found}`], code: 2 };
+  if (!paused || !pausable(found)) return { lines: [`PAUSE_REFUSED ${key} ${found}`], code: 2 };
 
   const lines = [`PAUSED ${key}`];
   try {
@@ -77,7 +89,10 @@ export const pauseLane = async (deps: FlowDeps, key: string, note?: string): Pro
 export const resumeLane = async (deps: FlowDeps, key: string, note?: string): Promise<PauseResult> => {
   const lane = await deps.registry.read(key);
   if (!lane) return { lines: [`RESUME_REFUSED ${key} unknown lane`], code: 2 };
-  if (lane.status !== "paused") return { lines: [`RESUMED ${key} already`], code: 0 };
+  if (lane.status !== "paused") {
+    if (lane.pauseAsked !== undefined) await deps.registry.update(key, withoutPauseRequest);
+    return { lines: [`RESUMED ${key} already`], code: 0 };
+  }
 
   const doubt = await goalCommand(deps, lane.pane, "/goal resume", ["Goal resumed.", "No active goal."]);
   if (doubt !== undefined) return { lines: [`RESUME_UNVERIFIED ${key} ${doubt}`], code: 3 };

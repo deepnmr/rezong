@@ -200,3 +200,10 @@ test("closed lanes leave the table unless all are asked for, and no longer own t
   expect(await syncLines(deps, { all: true })).toContain(`old | w:p1 | - | ${UUID} | closed | C1:9`);
   expect((await bootLines(deps)).lines).not.toContain("LAST old | none");
 });
+
+test("boot names lanes that claimed a part, and why watch left them", async () => {
+  const deps = makeDeps(newWorld());
+  const partial = { at: new Date(T0 - 7 * MIN).toISOString(), progress: { done: 3, total: 5 }, remaining: ["a"], held: "it made no progress" };
+  await deps.registry.write(makeLane({ status: "partial-claimed", partial }));
+  expect((await bootLines(deps)).lines).toContain("PARTIAL k1 3/5 7m held: it made no progress");
+});

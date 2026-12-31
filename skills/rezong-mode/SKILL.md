@@ -107,6 +107,9 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 - `rezong watch` verifies ripe claims live and closes them: all signals ok -> tab closed,
   `hooks.threadDone` runs, `LANE_CLOSED <key>`; any failure -> status `not-done`,
   `LANE_NOT_DONE <key> <signal>`, the lane is prompted with what failed.
+- A lane may claim only a part (`claim-done --partial`). `watch` then sends it on with what is left, a few times at
+  most. `LANE_PARTIAL_HELD <key> <reason>` means that `watch` stopped doing so and you decide:
+  [references/lanes.md](references/lanes.md), "Partial claims".
 - The lead can also force a check with `rezong close <key>` (exit 2 when a signal fails).
 
 ## Pause and resume
@@ -130,7 +133,7 @@ them, and you never learn that a lane claimed, asked or failed.
 
 | command | pattern | what wakes you |
 |---|---|---|
-| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_CHECK_FAIL`, `PROMPT_FAIL`, `HOOK_FAIL`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
+| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_PARTIAL_*`, `LANE_CONTINUED`, `LANE_CONTINUE_WAITS`, `LANE_CHECK_FAIL`, `PROMPT_FAIL`, `HOOK_FAIL`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
 | `rezong freshness --loop 5` | `^[LNPT]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL`, `PAUSED_BUT_WORKING`, `TICK_FAIL` |
 | `rezong dead-panes --loop 5` | `^[DUT]` | `DEAD_PANE`, `UNKNOWN_PANE`, `TICK_FAIL` |
 | `rezong guard --loop 5` | `^[HT][OI]` | `HOST_GUARD`: host load, memory, disk or pane-count alert, and its end; `TICK_FAIL` |
@@ -142,7 +145,7 @@ numaru's patterns take literals, dots, anchors and character classes only: no `|
 - After a restart, and whenever a monitor reports that its command ended, list the monitors
   (`op: "list"`) and start the missing ones again.
 - Act on a line in the turn it wakes you: relay a `REPORT`, answer a question or ask the owner, look
-  at a claim before its window closes, look into `LANE_NOT_DONE`, `LOST` and `DEAD_PANE`. After
+  at a claim before its window closes, look into `LANE_NOT_DONE`, `LANE_PARTIAL_HELD`, `LOST` and `DEAD_PANE`. After
   `HOOK_FAIL` post the result yourself. `TICK_FAIL` names a cause to fix; the command itself goes on.
 
 ## Standing rules
@@ -173,10 +176,10 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `adopt` | register an existing agent pane as a lane without starting anything |
 | `reopen` | open a closed or stopped lane again in a new tab, on its recorded session |
 | `tell` | give an open lane an answer, or a follow-up job with its own done signals |
-| `claim-done` | claim a lane done (key defaults to the lane owning HERDR_PANE_ID) |
+| `claim-done` | claim a lane done, or with `--partial` a part of it (key defaults to the lane owning HERDR_PANE_ID) |
 | `object-done` | object to a done claim within the close window and send the lane back to work |
 | `close` | re-verify every done signal live and close the lane when all hold |
-| `watch` | loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones |
+| `watch` | loop every 30 s: print new lane reports, announce claims, auto-close ripe lanes, flag failing ones, send partly finished ones on |
 | `pause` | deliver /goal pause and verify it on screen |
 | `resume` | deliver /goal resume and verify it on screen |
 | `report` | append a lane report and bump its activity; a question or blocker is prompted to the lead |

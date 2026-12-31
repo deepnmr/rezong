@@ -92,7 +92,7 @@ describe("pauseLane", () => {
     expect((await pauseLane(deps, "alpha")).lines).toEqual(["PAUSED alpha"]);
   });
 
-  test("only working and not-done lanes are paused", async () => {
+  test("a lane that claimed all of its job, and a closed one, are not paused", async () => {
     for (const status of ["done-claimed", "closed"] as const) {
       await registry.write(lane("alpha", { status }));
       const result = await pauseLane(deps, "alpha");
