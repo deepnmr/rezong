@@ -426,10 +426,16 @@ belongs to neither, except to a lane whose key one of them is exactly.
   the head on GitHub, else `RECEIPT_REFUSED <pr> reviewed <sha>, but the head is now <sha>`, exit 5. Recorded:
   `REVIEW_RECORDED <pr> <verdict> <sha>`, and one line `{at, repo, number, sha, verdict, by?, pane?}` appended (fsync)
   to `<stateDir>/reviews.jsonl`, which is only ever added to.
-  - `--from` takes the last verdict line of the reviewer's text, Markdown left aside: `CLEAR` or `BLOCK` (`BLOCKED`) in
+  - A receipt is a new review of its commit. When the last one of the same pull request and commit was a CLEAR, that is
+    taken back first (a line with `verdict: "WITHDRAWN"`), before the reviewer's text or GitHub is read. If the new one
+    then comes to nothing, `REVIEW_WITHDRAWN <pr> CLEAR <sha>` follows the `RECEIPT_REFUSED` line and the gate stays
+    closed until a new CLEAR. A bad reference or a SHA that is not 40 digits changes nothing.
+  - `--from` takes the last verdict line of the reviewer's text, emphasis and headings left aside: `CLEAR` or `BLOCK` (`BLOCKED`) in
     capitals at the start of a line, or whatever follows `Verdict:` / `판정:`. CLEAR must stand alone on its line, BLOCK may go on. No verdict
     line, or a last one that is neither ("CLEAR once X is fixed", "CLEAR or BLOCK"), records nothing: exit 1, and an
-    earlier line is not used instead.
+    earlier line is not used instead. Lines in code blocks (fenced, also an unclosed one, or indented), quotes and lists are
+    no verdict lines. After a last CLEAR they still count against it: a BLOCK, "not clear" or a conditional verdict
+    anywhere below it records nothing.
   - A lane cannot review the pull request it made: refused with exit 5 when `HERDR_PANE_ID` is the pane of a lane (an
     open one before closed ones) and the lane's done text has a `merged` signal for it, or the last part of its
     head branch is the lane's name as in Worktrees (`<key>` or `<key>-…`), or the HEAD reflog of the lane's git folders (see Worktrees) says that one of its commits was
@@ -438,11 +444,15 @@ belongs to neither, except to a lane whose key one of them is exactly.
     records the verdict from its own pane.
 - `merge-gate <pull request>`: `gh pr view --json state,isDraft,headRefOid,statusCheckRollup`. `GATE_PASSED <pr> <sha> checks=<n>
   reviewed=<time>`, exit 0, only when it is open, no draft, the newest receipt for exactly this head is CLEAR, at least one
-  check succeeded, and none failed or is unfinished. Skipped and neutral checks count for nothing, so an empty or
+  check succeeded, none failed or is unfinished, and no `pull_request` workflow run of the head (`gh api
+  repos/<repo>/actions/runs`) waits for an approval, could not start or is unfinished. Those runs have no check of their
+  own; one is left out only when a later run of the same workflow succeeded. Skipped and neutral checks count for nothing, so an empty or
   all-skipped list is refused; an unknown result is a failure; a cancelled run is left out when a later run of the same check and
-  workflow exists. Otherwise one `GATE_REFUSED <pr> <reason>` per reason, exit 5. When gh or the receipts cannot be read (one broken
+  workflow exists. Otherwise one `GATE_REFUSED <pr> <reason>` per reason, exit 5. When gh, the workflow runs or the receipts cannot be read (one broken
   line is enough, it may be a BLOCK): `GATE_UNKNOWN <pr> <error>`, exit 1.
-- `merge-gate <pull request> --merge [--method merge|squash|rebase]` (default `merge`): after a pass, one
+- `merge-gate <pull request> --merge [--method merge|squash|rebase]` (default: the first of these the
+  repository allows, asked with `gh repo view`; none allowed -> `MERGE_REFUSED`, no answer -> `GATE_UNKNOWN`, and nothing is
+  merged; a branch rule that allows less than the repository is not seen, so give `--method` there): after a pass, one
   `gh pr merge --match-head-commit <the checked sha>`, so that GitHub refuses when a commit has arrived since. Then the
   pull request is read again, whatever gh said: merged at that head -> `MERGED <pr> <merge commit> head=<sha>`; gh refused ->
   `MERGE_REFUSED <pr> <error>`, exit 5; accepted or timed out but still open (a merge queue), or not readable ->
@@ -692,7 +702,7 @@ still works as `--thread` beside `--to`.
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
-`DISTILL`, `DISTILL_*`, `CANDIDATE`, `RUNBOOK`, `RUNBOOK_*`, `FAMILY`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
+`DISTILL`, `DISTILL_*`, `CANDIDATE`, `RUNBOOK`, `RUNBOOK_*`, `FAMILY`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `REVIEW_WITHDRAWN`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,

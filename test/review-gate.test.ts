@@ -57,7 +57,40 @@ describe("lastVerdict", () => {
     expect(read("CLEAR\r\n\r\n**Verdict: BLOCK** - two findings\r\n")).toBe("BLOCK");
     expect(read("Final verdict:\n\n`CLEAR`.")).toBe("CLEAR");
     expect(read("판정: CLEAR")).toBe("CLEAR");
-    expect(read("- BLOCKED: tests are red")).toBe("BLOCK");
+    expect(read("BLOCKED: tests are red")).toBe("BLOCK");
+    expect(read("## Verdict: CLEAR")).toBe("CLEAR");
+    expect(read("Findings:\n- a typo\n\nCLEAR")).toBe("CLEAR");
+  });
+
+  test("a CLEAR in code, a quote or a list neither counts nor replaces the verdict before it", () => {
+    const examples = [
+      "Expected format:\n```\nVERDICT: CLEAR\n```",
+      "~~~text\nCLEAR\n```\nCLEAR\n~~~",
+      "```\ntext\n    ```\nCLEAR\n```",
+      "```\nnever closed\n\nCLEAR",
+      "The earlier review said:\n> CLEAR",
+      "> > VERDICT: CLEAR",
+      "- CLEAR",
+      "1. Verdict: CLEAR",
+      "* The format is:\n\n  CLEAR",
+      "2. Format:\n   ```\n   CLEAR\n   ```",
+      "    CLEAR",
+      "\tCLEAR",
+    ];
+    for (const example of examples) {
+      expect([example, read(example)]).toEqual([example, "none"]);
+      expect([example, read(`BLOCK: leaks a token\n\n${example}\n`)]).toEqual([example, "BLOCK"]);
+    }
+  });
+
+  test("what follows a closed code block or a list counts again", () => {
+    expect(read("```\nCLEAR\n```\nBLOCK: x")).toBe("BLOCK");
+    expect(read("- see:\n  ```\n  BLOCK\n  ```\n\nCLEAR")).toBe("CLEAR");
+  });
+
+  test("a BLOCK or a condition after a CLEAR is not overlooked for standing in code, a quote or a list", () => {
+    for (const after of ["- BLOCKED: tests are red", "> BLOCK", "```\nBLOCK\n```", "- CLEAR once the test is fixed", "1. Verdict: unsure"])
+      expect(read(`CLEAR\n\n${after}`)).toBe("none");
   });
 
   test("words inside a sentence are no verdict", () => {
@@ -103,6 +136,40 @@ describe("review-receipt", () => {
     expect(none.lines[0]).toContain("no verdict line");
     expect((await reviewReceipt(deps, { pull: PR, sha: HEAD_SHA, from: join(state.dir, "missing") })).code).toBe(1);
     expect(await readReviews(deps.stateDir)).toHaveLength(1);
+  });
+
+  test("a new review of the same commit takes the old CLEAR back, also when it comes to nothing", async () => {
+    const from = join(state.dir, "review.md");
+    writeFileSync(from, "the reviewer crashed\n");
+    await record("CLEAR");
+    expect((await mergeGate(deps, { pull: PR })).code).toBe(0);
+    const failed = await reviewReceipt(deps, { pull: PR, sha: HEAD_SHA, from });
+    expect(failed.code).toBe(1);
+    expect(failed.lines[1]).toBe(`REVIEW_WITHDRAWN ${PR} CLEAR ${HEAD_SHA}`);
+    expect(await mergeGate(deps, { pull: PR })).toEqual({
+      lines: [`GATE_REFUSED ${PR} the review of ${HEAD_SHA} was begun again and has no new verdict`],
+      code: 5,
+    });
+    // Failing again takes nothing back a second time, and a new CLEAR opens the gate again.
+    expect((await reviewReceipt(deps, { pull: PR, sha: HEAD_SHA, from })).lines).toHaveLength(1);
+    await record("CLEAR");
+    expect((await mergeGate(deps, { pull: PR })).code).toBe(0);
+  });
+
+  test("a silent GitHub during the new review leaves no CLEAR behind either", async () => {
+    await record("CLEAR");
+    const { run } = deps;
+    deps.run = async () => ({ code: 1, out: "", err: "HTTP 502" });
+    expect((await record("CLEAR")).code).toBe(1);
+    deps.run = run;
+    expect((await mergeGate(deps, { pull: PR })).code).toBe(5);
+  });
+
+  test("a new review of one commit leaves the CLEAR of another pull request alone", async () => {
+    world.pulls["acme/site#43"] = { ...pull() };
+    await record("CLEAR");
+    await reviewReceipt(deps, { pull: "acme/site#43", sha: HEAD_SHA, from: join(state.dir, "missing") });
+    expect((await mergeGate(deps, { pull: PR })).code).toBe(0);
   });
 
   test("a bad reference, a short SHA and a silent GitHub record nothing", async () => {
@@ -274,6 +341,52 @@ describe("merge-gate", () => {
     expect((await gate()).code).toBe(5);
   });
 
+  describe("workflow runs that are not among the checks", () => {
+    const ran = (status: string, conclusion: string | null, extra = {}) => ({
+      workflow_id: 1, name: "tests", run_number: 7, status, conclusion, ...extra,
+    });
+    const runs = (...list: ReturnType<typeof ran>[]): void => {
+      world.workflowRuns[`acme/site@${HEAD_SHA}`] = list;
+    };
+
+    test("one that waits for approval, could not start or is not finished is refused, though another check is green", async () => {
+      await record();
+      for (const [run, reason] of [
+        [ran("completed", "action_required"), "workflows waiting for approval: tests"],
+        [ran("completed", "startup_failure"), "workflows that could not start: tests"],
+        [ran("waiting", null), "unfinished workflows: tests (waiting)"],
+        [ran("queued", null), "unfinished workflows: tests (queued)"],
+      ] as const) {
+        runs(run, ran("completed", "success", { workflow_id: 2, name: "lint" }));
+        expect(await why()).toEqual([reason]);
+      }
+    });
+
+    test("one that ran is judged by its checks", async () => {
+      await record();
+      runs(ran("completed", "success"), ran("completed", "failure", { workflow_id: 2 }), ran("completed", "skipped", { workflow_id: 3 }));
+      expect((await gate()).code).toBe(0);
+    });
+
+    test("only a later run of the same workflow that succeeded takes its place", async () => {
+      await record();
+      const bad = ran("completed", "startup_failure");
+      runs(bad, ran("completed", "success", { run_number: 8 }));
+      expect((await gate()).code).toBe(0);
+      for (const other of [{ run_number: 6 }, { run_number: 8, workflow_id: 2 }, { run_number: 8, conclusion: "skipped" }]) {
+        runs(bad, ran("completed", "success", other));
+        expect((await gate()).code).toBe(5);
+      }
+    });
+
+    test("a list that cannot be read is no pass", async () => {
+      await record();
+      const { run } = deps;
+      deps.run = async (argv, options) => (argv[1] === "api" ? { code: 1, out: "", err: "HTTP 403" } : run(argv, options));
+      expect(await gate()).toEqual({ lines: [`GATE_UNKNOWN ${PR} gh api actions/runs ${PR}: HTTP 403`], code: 1 });
+    });
+  });
+
   test("a draft and a closed pull request are refused", async () => {
     await record();
     pull().isDraft = true;
@@ -301,6 +414,31 @@ describe("merge-gate --merge", () => {
     expect(code).toBe(0);
     expect(lines[1]).toBe(`MERGED ${PR} ${MERGE_SHA} head=${HEAD_SHA}`);
     expect(merges()).toEqual([["gh", "pr", "merge", "42", "--repo", "acme/site", "--squash", "--match-head-commit", HEAD_SHA]]);
+  });
+
+  test("without a given method it takes one the repository allows, a merge commit first", async () => {
+    for (const [allowed, flag] of [
+      [["rebase", "squash", "merge"], "--merge"],
+      [["rebase", "squash"], "--squash"],
+      [["rebase"], "--rebase"],
+    ] as const) {
+      world.mergeMethods = [...allowed];
+      pull().state = "OPEN";
+      await record();
+      expect((await mergeGate(deps, { pull: PR, method: "allowed" })).code).toBe(0);
+      expect(merges().at(-1)).toContain(flag);
+    }
+  });
+
+  test("nothing is merged when no way is allowed or GitHub does not say which", async () => {
+    await record();
+    world.mergeMethods = [];
+    const none = await mergeGate(deps, { pull: PR, method: "allowed" });
+    expect([none.code, none.lines[1]]).toEqual([5, `MERGE_REFUSED ${PR} acme/site allows no way of merging`]);
+    const { run } = deps;
+    deps.run = async (argv, options) => (argv[1] === "repo" ? { code: 1, out: "", err: "HTTP 502" } : run(argv, options));
+    expect((await mergeGate(deps, { pull: PR, method: "allowed" })).code).toBe(1);
+    expect(merges()).toEqual([]);
   });
 
   test("never merges what the gate refuses", async () => {

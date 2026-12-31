@@ -181,13 +181,16 @@ To keep a job from being continued by itself, write `Do not retry.` into its bri
 
 1. Give the reviewer (another lane, a helper, or you) the pull request and its head commit:
    `gh pr view <n> --repo <owner>/<repo> --json headRefOid`. Ask for a text whose last line is `CLEAR` or
-   `BLOCK: <why>`.
+   `BLOCK: <why>`, on a line of its own: in a code block, a quote or a list it does not count.
 2. Record it: `rezong review-receipt <owner>/<repo>#<n> --sha <the reviewed commit> --from FILE` (or
    `--verdict CLEAR|BLOCK`), `--by NAME` for the reviewer. Exit 5: a commit has come since (review the new head), or
    the lane in this pane made the pull request itself. Exit 1: the text holds no clear verdict; read it, do not
-   guess one.
+   guess one. Recording a review of a commit again takes its earlier CLEAR back first, so after a failed one
+   (`REVIEW_WITHDRAWN`) the gate is closed until there is a new CLEAR. When a repeated review breaks off without a text, record `BLOCK`.
 3. `rezong merge-gate <owner>/<repo>#<n>` says what is still missing, one `GATE_REFUSED` line per reason (exit 5).
-   With `--merge [--method merge|squash|rebase]` it merges the checked commit and prints `MERGED <pr> <commit> head=<sha>`.
+   With `--merge [--method merge|squash|rebase]` it merges the checked commit and prints `MERGED <pr> <commit> head=<sha>`;
+   without `--method` in a way the repository allows. `workflows waiting for approval` (a pull request from a fork) is
+   for someone who may approve them on GitHub: look at what the change would run first.
    After `MERGE_UNVERIFIED` (exit 3) look at the pull request, it may be in a merge queue; do not merge again.
 
 A new commit needs a new review. A repository without any checks never passes: that merge is the owner's to decide.

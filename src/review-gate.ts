@@ -15,6 +15,8 @@ export type GateResult = { lines: string[]; code: 0 | 1 | 3 | 5 };
 
 export const VERDICTS = ["CLEAR", "BLOCK"] as const;
 export type Verdict = (typeof VERDICTS)[number];
+/** Takes an earlier CLEAR of the same commit back, because a new review of it has begun. */
+const WITHDRAWN = "WITHDRAWN";
 
 /** One line of `<stateDir>/reviews.jsonl`. `by` and `pane` are what the caller said of itself, not proof. */
 export type Review = {
@@ -22,7 +24,7 @@ export type Review = {
   repo: string;
   number: number;
   sha: string;
-  verdict: Verdict;
+  verdict: Verdict | typeof WITHDRAWN;
   by?: string;
   pane?: string;
 };
@@ -43,33 +45,70 @@ const badRef = (text: string): GateResult => ({
   code: 1,
 });
 
+const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
+
 /**
- * The last verdict in a reviewer's text. Markdown around a line does not count. A verdict line is `CLEAR` or
- * `BLOCK` at its start, or anything after `Verdict:`; a CLEAR with more on its line ("CLEAR once X is fixed") is
- * no CLEAR, and an unreadable last verdict never falls back to an earlier one.
+ * The lines of a Markdown text, each with whether it is the writer's own statement. What stands in a code block, a
+ * quote or a list is an example, somebody else's word or a detail. A fence that is never closed runs to the end.
+ */
+const markdownLines = (text: string): { line: string; own: boolean }[] => {
+  let fence: { mark: string; deepest: number } | undefined;
+  let inList = false;
+  return text.split(/\r?\n/).map((raw) => {
+    const line = raw.replaceAll("\t", "    ");
+    const indent = line.length - line.trimStart().length;
+    if (fence) {
+      const closing = /^(`{3,}|~{3,})\s*$/.exec(line.trimStart())?.[1];
+      if (closing?.startsWith(fence.mark) && indent <= fence.deepest) fence = undefined;
+      return { line, own: false };
+    }
+    const item = LIST_ITEM.test(line);
+    const opening = /^((?:\s*(?:[-*+]|\d{1,9}[.)])\s+)*\s*)(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    if (item) inList = true;
+    else if (line.trim() !== "" && indent < 2) inList = false;
+    if (opening) {
+      const column = opening[1]?.length ?? 0;
+      fence = { mark: opening[2] ?? opening[3] ?? "", deepest: item || column > 3 ? column + 3 : 3 };
+      return { line, own: false };
+    }
+    return { line, own: !inList && indent < 4 && !line.trimStart().startsWith(">") };
+  });
+};
+
+/** What a line says as a verdict: the words after a label, or the whole line when it begins with CLEAR or BLOCK. */
+const verdictOf = (raw: string): string | undefined => {
+  const line = raw.replace(/[*_`#]/g, "").trim();
+  const labelled = /^(?:final\s+)?(?:verdict|판정)\s*[:：](.*)$/i.exec(line)?.[1]?.trim();
+  return labelled ?? (/^(?:CLEAR|BLOCK(?:ED)?)\b/.test(line) ? line : undefined);
+};
+
+const PLAIN_CLEAR = /^CLEAR[.!]?$/;
+
+/**
+ * The last verdict in a reviewer's text. Emphasis and headings around a line do not count; code, quotes and lists
+ * hold no verdict. A verdict line is CLEAR or BLOCK at its start, or anything after "Verdict:"; a CLEAR with more on
+ * its line ("CLEAR once X is fixed") is no CLEAR, and an unreadable last verdict never falls back to an earlier one.
  */
 export const lastVerdict = (text: string): { verdict: Verdict } | { problem: string } => {
   let last: string | undefined;
-  let after = "";
-  const following: string[] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.replace(/[*_`#>]/g, "").replace(/^[\s-]+/, "").trim();
-    const labelled = /^(?:final\s+)?(?:verdict|판정)\s*[:：](.*)$/i.exec(line)?.[1]?.trim();
+  /** Whether anything after the last verdict, wherever it stands, speaks against a CLEAR. */
+  let doubted = false;
+  for (const { line, own } of markdownLines(text)) {
+    const found = verdictOf(line);
     // A label alone announces the verdict on a later line.
-    if (labelled !== undefined) last = labelled;
-    else if (/^(?:CLEAR|BLOCK(?:ED)?)\b/.test(line)) last = line;
-    else {
-      following.push(line);
+    if (own && found !== undefined) {
+      last = found;
+      doubted = false;
       continue;
     }
-    following.length = 0;
+    const inside = verdictOf(line.replace(/^(?:\s*(?:>|[-*+]\s|\d{1,9}[.)]\s))+/, ""));
+    if (inside !== undefined && !PLAIN_CLEAR.test(inside)) doubted = true;
+    if (/\bBLOCK(?:ED)?\b|\bNOT\s+CLEAR\b/i.test(line.replace(/[*_`]/g, ""))) doubted = true;
   }
-  after = following.join("\n");
-  if (last === undefined) return { problem: "no verdict line (CLEAR or BLOCK)" };
-  if (/^CLEAR[.!]?$/.test(last)) {
-    // Toward refusal: BLOCK-shaped wording after the last plain CLEAR leaves no single reading.
-    if (/\bBLOCK(?:ED)?\b|\bNOT\s+CLEAR\b/i.test(after))
-      return { problem: "a BLOCK appears after the last CLEAR line, so the text has no single verdict" };
+  if (last === undefined) return { problem: "no verdict line (CLEAR or BLOCK, outside of code, quotes and lists)" };
+  if (PLAIN_CLEAR.test(last)) {
+    // Toward refusal: such wording after the last plain CLEAR leaves no single reading.
+    if (doubted) return { problem: "a BLOCK or a conditional verdict appears after the last CLEAR line, so the text has no single verdict" };
     return { verdict: "CLEAR" };
   }
   if (/^BLOCK(?:ED)?\b/.test(last) && !/\bCLEAR\b/.test(last)) return { verdict: "BLOCK" };
@@ -98,16 +137,24 @@ export const readReviews = async (stateDir: string): Promise<Review[]> => {
   });
 };
 
-const viewPull = async <T>(run: Runner, pull: PullRef, fields: string): Promise<T> => {
-  const argv = ["gh", "pr", "view", String(pull.number), "--repo", pull.repo, "--json", fields];
-  const { code, out, err } = await run(argv, { timeoutMs: LOOKUP_TIMEOUT_MS });
-  if (code !== 0) throw new Error(`gh pr view ${nameOf(pull)}: ${err.trim() || `exit ${code}`}`);
+/** Asks gh and reads its answer; `what` names the question in an error. */
+const ask = async <T>(run: Runner, args: readonly string[], what: string, parse: (out: string) => T): Promise<T> => {
+  const { code, out, err } = await run(["gh", ...args], { timeoutMs: LOOKUP_TIMEOUT_MS });
+  if (code !== 0) throw new Error(`gh ${what}: ${err.trim() || `exit ${code}`}`);
   try {
-    return JSON.parse(out) as T;
+    return parse(out);
   } catch {
-    throw new Error(`gh pr view ${nameOf(pull)}: unparseable output`);
+    throw new Error(`gh ${what}: unparseable output`);
   }
 };
+
+const viewPull = <T>(run: Runner, pull: PullRef, fields: string): Promise<T> =>
+  ask(
+    run,
+    ["pr", "view", String(pull.number), "--repo", pull.repo, "--json", fields],
+    `pr view ${nameOf(pull)}`,
+    (out) => JSON.parse(out) as T,
+  );
 
 type Origin = { headRefOid?: string; headRefName?: string; commits?: { oid?: string }[] };
 
@@ -161,7 +208,20 @@ const lanesOfPane = async (registry: Registry, pane: string | undefined): Promis
 
 export type ReceiptInput = { pull: string; sha: string; by?: string } & ({ verdict: Verdict } | { from: string });
 
-/** Records a verdict for the commit that was reviewed, as long as that is still the head of the pull request. */
+/** Appends that a CLEAR of this commit no longer holds; false when there was none. Receipts nobody can read may hold one. */
+const withdrawClear = async ({ stateDir, clock }: ReviewDeps, pull: PullRef, sha: string): Promise<boolean> => {
+  const reviews = await readReviews(stateDir).catch(() => undefined);
+  const last = reviews?.findLast((review) => samePull(review, pull) && review.sha === sha);
+  if (reviews !== undefined && last?.verdict !== "CLEAR") return false;
+  const line: Review = { at: new Date(clock.now()).toISOString(), ...pull, sha, verdict: WITHDRAWN };
+  await appendSynced(reviewsPath(stateDir), JSON.stringify(line));
+  return true;
+};
+
+/**
+ * Records a verdict for the commit that was reviewed, as long as that is still the head of the pull request. An
+ * earlier CLEAR of that commit is taken back before anything can go wrong: a review that fails leaves no pass behind.
+ */
 export const reviewReceipt = async (
   deps: ReviewDeps,
   input: ReceiptInput,
@@ -170,10 +230,15 @@ export const reviewReceipt = async (
   const pull = pullRef(input.pull);
   if (!pull) return badRef(input.pull);
   const name = nameOf(pull);
-  const refused = (why: string, code: 1 | 5): GateResult => ({ lines: [`RECEIPT_REFUSED ${name} ${why}`], code });
+  let withdrawn = false;
+  const refused = (why: string, code: 1 | 5): GateResult => ({
+    lines: [`RECEIPT_REFUSED ${name} ${why}`, ...(withdrawn ? [`REVIEW_WITHDRAWN ${name} CLEAR ${input.sha.toLowerCase()}`] : [])],
+    code,
+  });
 
   const sha = input.sha.toLowerCase();
   if (!/^[0-9a-f]{40}$/.test(sha)) return refused("--sha takes the full 40 digits of the reviewed commit", 1);
+  withdrawn = await withdrawClear(deps, pull, sha);
   let verdict: Verdict;
   if ("verdict" in input) verdict = input.verdict;
   else {
@@ -259,23 +324,85 @@ const checkProblems = (rollup: readonly RolledCheck[]): { passed: number; proble
   return { passed: names.passed.length, problems };
 };
 
+/** A run of a GitHub Actions workflow, as the REST API names it. */
+type WorkflowRun = { workflow_id: number; name: string | null; run_number: number; status: string | null; conclusion: string | null };
+
+/**
+ * The `pull_request` runs of the commit. One that waits for an approval, or whose workflow could not start, has no
+ * jobs and so no entry among the checks of the pull request.
+ */
+const workflowRuns = (run: Runner, pull: PullRef, sha: string): Promise<WorkflowRun[]> =>
+  ask(
+    run,
+    [
+      "api",
+      `repos/${pull.repo}/actions/runs?event=pull_request&head_sha=${sha}&per_page=100`,
+      "--paginate",
+      "--jq",
+      ".workflow_runs[] | {workflow_id, name, run_number, status, conclusion}",
+    ],
+    `api actions/runs ${nameOf(pull)}`,
+    (out) => out.split("\n").flatMap((line) => (line.trim() === "" ? [] : [JSON.parse(line) as WorkflowRun])),
+  );
+
+const runProblems = (runs: readonly WorkflowRun[]): string[] => {
+  const unfinished: string[] = [];
+  const unapproved: string[] = [];
+  const unstarted: string[] = [];
+  for (const run of runs) {
+    const list =
+      run.status !== "completed"
+        ? unfinished
+        : run.conclusion === "action_required"
+          ? unapproved
+          : run.conclusion === "startup_failure"
+            ? unstarted
+            : undefined;
+    // GitHub cannot repeat a run that never started, so a later one that went through takes its place.
+    const again = runs.some(
+      (other) => other.workflow_id === run.workflow_id && other.run_number > run.run_number && other.conclusion === "success",
+    );
+    if (list && !again) list.push(list === unfinished ? `${run.name ?? "unnamed"} (${run.status ?? "unknown"})` : (run.name ?? "unnamed"));
+  }
+  return [
+    ...(unapproved.length > 0 ? [`workflows waiting for approval: ${unapproved.join(", ")}`] : []),
+    ...(unstarted.length > 0 ? [`workflows that could not start: ${unstarted.join(", ")}`] : []),
+    ...(unfinished.length > 0 ? [`unfinished workflows: ${unfinished.join(", ")}`] : []),
+  ];
+};
+
+/** The first way of merging, in the order of `MERGE_METHODS`, that the repository allows. */
+const allowedMethod = async (run: Runner, { repo }: PullRef): Promise<MergeMethod | undefined> => {
+  const fields = { merge: "mergeCommitAllowed", squash: "squashMergeAllowed", rebase: "rebaseMergeAllowed" } as const;
+  const allowed = await ask(
+    run,
+    ["repo", "view", repo, "--json", Object.values(fields).join(",")],
+    `repo view ${repo}`,
+    (out) => JSON.parse(out) as Record<string, unknown>,
+  );
+  return MERGE_METHODS.find((method) => allowed[fields[method]] === true);
+};
+
 type Gate = { state?: string; isDraft?: boolean; headRefOid?: string; statusCheckRollup?: RolledCheck[] | null };
 
-/** Passes only a reviewed and checked head; with `method` it also merges exactly that commit. */
+/** Passes only a reviewed and checked head; with `method` it also merges exactly that commit, `allowed` being a way the repository allows. */
 export const mergeGate = async (
   deps: ReviewDeps,
-  input: { pull: string; method?: MergeMethod },
+  input: { pull: string; method?: MergeMethod | "allowed" },
 ): Promise<GateResult> => {
   const pull = pullRef(input.pull);
   if (!pull) return badRef(input.pull);
   const name = nameOf(pull);
+  const unknown = (error: unknown): GateResult => ({ lines: [`GATE_UNKNOWN ${name} ${message(error)}`], code: 1 });
   let gate: Gate;
   let reviews: Review[];
+  let runs: WorkflowRun[];
   try {
     gate = await viewPull<Gate>(deps.run, pull, "state,isDraft,headRefOid,statusCheckRollup");
     reviews = await readReviews(deps.stateDir);
+    runs = gate.headRefOid ? await workflowRuns(deps.run, pull, gate.headRefOid) : [];
   } catch (error) {
-    return { lines: [`GATE_UNKNOWN ${name} ${message(error)}`], code: 1 };
+    return unknown(error);
   }
 
   const sha = gate.headRefOid ?? "";
@@ -288,14 +415,23 @@ export const mergeGate = async (
   const older = own.at(-1);
   if (review === undefined)
     problems.push(`no review of the head ${sha}${older === undefined ? "" : `: the last one was of ${older.sha}`}`);
+  else if (review.verdict === WITHDRAWN)
+    problems.push(`the review of ${sha} was begun again and has no new verdict`);
   else if (review.verdict !== "CLEAR") problems.push(`the last review of ${sha} is ${review.verdict}`);
   const checks = checkProblems(gate.statusCheckRollup ?? []);
-  problems.push(...checks.problems);
+  problems.push(...checks.problems, ...runProblems(runs));
   if (problems.length > 0) return { lines: problems.map((problem) => `GATE_REFUSED ${name} ${problem}`), code: 5 };
 
   const passed = `GATE_PASSED ${name} ${sha} checks=${checks.passed} reviewed=${review?.at}`;
   if (input.method === undefined) return { lines: [passed], code: 0 };
-  const merged = await mergeAt(deps.run, pull, sha, input.method);
+  let method: MergeMethod | undefined;
+  try {
+    method = input.method === "allowed" ? await allowedMethod(deps.run, pull) : input.method;
+  } catch (error) {
+    return unknown(error);
+  }
+  if (method === undefined) return { lines: [passed, `MERGE_REFUSED ${name} ${pull.repo} allows no way of merging`], code: 5 };
+  const merged = await mergeAt(deps.run, pull, sha, method);
   return { lines: [passed, ...merged.lines], code: merged.code };
 };
 

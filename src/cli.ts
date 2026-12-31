@@ -509,8 +509,8 @@ const main = async (argv: string[]): Promise<number> => {
         options: { merge: { type: "boolean" }, method: { type: "string" } },
         allowPositionals: true,
       });
-      const method = (values.method ?? "merge") as MergeMethod;
-      if (!MERGE_METHODS.includes(method))
+      const method = (values.method ?? "allowed") as MergeMethod | "allowed";
+      if (values.method !== undefined && !MERGE_METHODS.includes(values.method as MergeMethod))
         throw new UsageError(`${cmd}: --method must be one of ${MERGE_METHODS.join("|")}`);
       if (values.method !== undefined && values.merge !== true)
         throw new UsageError(`${cmd}: --method goes with --merge`);

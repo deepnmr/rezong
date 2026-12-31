@@ -72,6 +72,10 @@ export type World = {
   headCommit: string;
   /** Pull requests with more to them than a state, by "owner/repo#n"; `gh pr merge` works on these. */
   pulls: Record<string, FakePull>;
+  /** Workflow runs of the `pull_request` event by "owner/repo@sha". */
+  workflowRuns: Record<string, { workflow_id: number; name: string; run_number: number; status: string; conclusion: string | null }[]>;
+  /** The ways of merging a repository allows; absent = all. */
+  mergeMethods?: string[];
   /** npm view answers by "name@version": the printed version or "" for a 404. */
   published: Record<string, string>;
   /** Exit codes (or whole results) of every other program, by its argv joined with spaces; absent = 1. */
@@ -112,6 +116,7 @@ export const newWorld = (): World => ({
   mergeCommit: MERGE_SHA,
   headCommit: HEAD_SHA,
   pulls: {},
+  workflowRuns: {},
   published: {},
   commands: {},
   calls: [],
@@ -243,11 +248,28 @@ export const fakeRunner = (world: World): Runner => {
       }
       return { code: 1, out: "", err: `fake herdr: unknown ${argv.join(" ")}` };
     }
+    if (program === "gh" && a === "api") {
+      const asked = /^repos\/(.+)\/actions\/runs\?event=pull_request&head_sha=(\w+)&/.exec(b ?? "");
+      if (!asked) return { code: 1, out: "", err: `fake gh api: unknown ${b}` };
+      const runs = world.workflowRuns[`${asked[1]}@${asked[2]}`] ?? [];
+      return { code: 0, out: runs.map((run) => `${JSON.stringify(run)}\n`).join(""), err: "" };
+    }
+    if (program === "gh" && a === "repo") {
+      const allowed = world.mergeMethods ?? ["merge", "squash", "rebase"];
+      const out = {
+        mergeCommitAllowed: allowed.includes("merge"),
+        squashMergeAllowed: allowed.includes("squash"),
+        rebaseMergeAllowed: allowed.includes("rebase"),
+      };
+      return { code: 0, out: JSON.stringify(out), err: "" };
+    }
     if (program === "gh") {
       const repo = flag(argv, "--repo") ?? "";
       const number = argv[3] ?? "";
       const pull = world.pulls[`${repo}#${number}`];
       if (pull && b === "merge") {
+        if (world.mergeMethods?.every((method) => !argv.includes(`--${method}`)))
+          return { code: 1, out: "", err: "GraphQL: This way of merging is not allowed on this repository." };
         if (flag(argv, "--match-head-commit") !== pull.headRefOid)
           return { code: 1, out: "", err: "GraphQL: Head branch was modified. Review and try the merge again." };
         pull.state = "MERGED";
