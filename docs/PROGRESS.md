@@ -38,6 +38,9 @@
 
 ## 남은 일
 
+- 2026.12.31-1: 원본 rezong-mode 전수 대조(81묶음, .numaru 쪽 STATUS-rezong.md)에 따라 56개 차이를 넣었다. 결함 21개(레지스트리 경합, 신호 문법, adopt/close 의 남의 창, pause 거짓 성공, 감시 죽음, Discord 스레드, 재시도, inbound 여러 줄 등) 수정, 신호 cmd 의 폴더·2분 제한·url/sha256/JSON 신호, 안 올린 커밋이 있으면 자동 닫기 거부와 작업 폴더 제거, 보고가 리드 창에 닿는 relay, 활동/게시 시계 분리, 메신저 재시도·Slack 파일·스레드 관리 명령·react·typing, reopen/tell/sync --write, 새 문서(onboarding/writing)와 상시 규칙. 네 컴퓨터 초안(32커밋) + 통합 + 독립 검토(macpro1) 후 B1(탭째 닫기)을 고침. bun test 340/340, typecheck(TS 7.1.2) 깨끗. 실제 메신저·실제 레인 왕복은 이번에도 미확인. R31-70(Telegram 초안 흘리기)은 생략(사용처 없음), Discord presence 는 로드맵.
+
+
 - 2026-12-30: `npm publish --tag latest` 로 rezong@2026.12.30-2 배포 완료(웹 OTP 인증).
   공개 레지스트리에서 `bun add -g rezong` 설치와 rezong/dori bin 동작 확인.
   주의: bin 경로에 `./` 접두사가 있으면 npm 이 bin 을 제거한다(접두사 없이 적을 것).
