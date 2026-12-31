@@ -301,6 +301,44 @@ describe("freshness", () => {
     expect(lane?.lastPostedReportAt).toBe(T0 + 25 * MIN);
   });
 
+  test("a lane that reports every 10 minutes is posted every 20 to 25, always with its newest report", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), { hooks: { threadReply: ["post", "{text}"] } });
+    addPane(world, "w:p1", "working");
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    const posted: string[] = [];
+    for (let minute = 5; minute <= 180; minute += 5) {
+      clock.advance(5 * MIN);
+      if (minute % 10 === 0) await deps.journal.report("alpha", "milestone", `at ${minute}`, clock.now());
+      world.commands[`post at ${minute - (minute % 10)}`] = 0;
+      if ((await freshnessTick(deps)).includes("POSTED alpha")) posted.push(world.calls.at(-1)?.[1] ?? "");
+    }
+    expect(posted).toEqual(["at 20", "at 50", "at 70", "at 100", "at 120", "at 150", "at 170"]);
+  });
+
+  test("a first report right after a NO-REPORT does not wait another window", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), { hooks: { threadReply: ["post", "{text}"] } });
+    addPane(world, "w:p1", "idle");
+    world.commands["post hi"] = 0;
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    clock.advance(21 * MIN);
+    expect(await freshnessTick(deps)).toContain("NO-REPORT alpha");
+    clock.advance(2 * MIN);
+    await deps.journal.report("alpha", "milestone", "hi", clock.now());
+    expect(await freshnessTick(deps)).toEqual(["POSTED alpha"]);
+  });
+
+  test("a report that came in during the sweep is posted once", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), { hooks: { threadReply: ["post", "{text}"] } });
+    addPane(world, "w:p1", "working");
+    world.commands["post hi"] = 0;
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    clock.advance(21 * MIN);
+    await deps.journal.report("alpha", "milestone", "hi", clock.now() + 3000);
+    expect(await freshnessTick(deps)).toEqual(["POSTED alpha"]);
+    clock.advance(30 * MIN);
+    expect(await freshnessTick(deps)).toEqual([]);
+  });
+
   test("NO-REPORT when no report exists, at most once per window", async () => {
     const { deps, world, clock } = makeDeps(newWorld());
     addPane(world, "w:p1", "idle");

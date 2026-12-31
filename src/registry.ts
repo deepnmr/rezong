@@ -67,7 +67,9 @@ export type Lane = {
   objection?: { at: string; reason: string };
   lastActivityAt: number; // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number;
+  /** No report up to this time needs posting any more. */
   lastPostedReportAt?: number;
+  lastNoReportAt?: number;
   /** Set once `watch` has announced the current claim. */
   claimAnnounced?: boolean;
   /** Freshness ticks in a row that saw this paused lane at work; stays 2 once that was reported. */

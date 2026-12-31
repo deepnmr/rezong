@@ -71,7 +71,7 @@ const postText = (report: string, ids: string[]): string => {
 /**
  * One freshness sweep over lanes with status `working` or `not-done`.
  * Two clocks run: a lane whose agent is not at work is nudged when it goes quiet, and the
- * latest report is posted through `hooks.threadReply` once it is old enough, at work or not.
+ * latest report is posted through `hooks.threadReply` once the last post is old enough, at work or not.
  * Lanes whose pane vanished are reported once, recorded in history.
  * Of paused lanes it only reports those that work all the same.
  */
@@ -134,19 +134,20 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
 
     if (report) {
       const hook = config.hooks.threadReply;
-      if (hook && lane.thread && now - reportAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
+      const postedAt = lane.lastPostedReportAt ?? (Date.parse(lane.openedAt) || 0);
+      if (hook && lane.thread && now - postedAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
         const text = postText(report.text, [config.leadPane, ...panes.flatMap((item) => [item.paneId, item.tabId ?? ""])]);
         const failure = await hookFailure(run, fill(hook, { thread: lane.thread, key: lane.key, text }));
         if (failure === undefined) {
-          patch.lastPostedReportAt = now;
+          // The report may have come after the sweep began; it must not count as news again.
+          patch.lastPostedReportAt = Math.max(now, reportAt);
           lines.push(`POSTED ${lane.key}`);
         } else {
           lines.push(`POST_FAIL ${lane.key} ${failure}`);
         }
       }
-    } else if (quiet > postMs && now - (lane.lastPostedReportAt ?? 0) > postMs) {
-      // At most one NO-REPORT per postAfterMin window: remember the check time.
-      patch.lastPostedReportAt = now;
+    } else if (quiet > postMs && now - (lane.lastNoReportAt ?? 0) > postMs) {
+      patch.lastNoReportAt = now;
       lines.push(`NO-REPORT ${lane.key}`);
     }
 

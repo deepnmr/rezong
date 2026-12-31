@@ -93,7 +93,7 @@ Key by key (defaults in parentheses):
 - `sessionsDir` (`~/.numaru/agent/sessions`): the numaru session store, read for the lane
   goal check and session ids.
 - `nudgeAfterMin` (`15`) / `postAfterMin` (`20`): freshness thresholds - minutes of quiet
-  before a lane is nudged, resp. before its latest report is posted to the thread.
+  before a lane is nudged, resp. minutes since the last post after which its newest report goes to the thread.
 - `closeAfterMin` (`5`): minutes between a done claim and the automatic close in `watch`;
   also the object-done window.
 - `continueMax` (`2`) / `continueMaxHours` (`3`): how often, and until how long after the work began,

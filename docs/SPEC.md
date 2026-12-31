@@ -119,7 +119,7 @@ type Lane = {
   receipt?: Receipt;                                // of the last close
   objection?: { at: string; reason: string };
   lastActivityAt: number;                           // ms; set by launch, report, resume, an agent seen working
-  lastNudgeAt?: number; lastPostedReportAt?: number;
+  lastNudgeAt?: number; lastPostedReportAt?: number; lastNoReportAt?: number;
   claimAnnounced?: boolean;                         // watch has announced the current claim
   pausedWork?: number;                              // freshness ticks in a row that saw it work while paused
   history: { at: string; status: Lane["status"]; note?: string }[];
@@ -559,8 +559,8 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
     ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`,
     record (also when unconfirmed).
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
-  - the last report is older than postAfterMin and newer than lastPostedReportAt, whether or not the
-    agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the
+  - the last post (before the first one: the launch) is more than postAfterMin ago and there is a report newer than
+    lastPostedReportAt, however fresh, whether or not the agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the
     filtered and redacted report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
     `POST_FAIL <key> <reason>`, records nothing and is tried again on the next tick.
   - quiet > postAfterMin and no report at all: print `NO-REPORT <key>`, once per postAfterMin.
