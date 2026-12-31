@@ -264,6 +264,22 @@ describe("freshness", () => {
     expect(world.calls).toContainEqual(["sh", "-c", "[pane] told [pane]: [path]"]);
   });
 
+  test("lines with secrets or personal data are left out of the post, and counted", async () => {
+    for (const [report, posted] of [
+      ["built\nDB_PASSWORD=hunter22\nask ana@example.com\npushed", "built\npushed\n[2 lines left out: 1 secret, 1 email]"],
+      ["call 010-1234-5678", "[1 line left out: 1 phone]"],
+    ] as const) {
+      const { deps, world, clock } = makeDeps(newWorld(), { hooks: { threadReply: ["post", "{text}"] } });
+      addPane(world, "w:p1", "working");
+      world.commands[`post ${posted}`] = 0;
+      await deps.registry.write(makeLane({ thread: "T1" }));
+      await deps.journal.report("alpha", "milestone", report, clock.now());
+      clock.advance(21 * MIN);
+      expect(await freshnessTick(deps)).toEqual(["POSTED alpha"]);
+      expect(await deps.journal.lastReport("alpha")).toMatchObject({ text: report });
+    }
+  });
+
   test("a lane that stays at work still gets its last report posted, without a nudge", async () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },

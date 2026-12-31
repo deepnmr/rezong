@@ -7,6 +7,7 @@ import type { Herdr, Pane } from "./herdr.ts";
 import type { Journal } from "./journal.ts";
 import { type Lane, Registry, REOPENED_NOTE } from "./registry.ts";
 import { redact } from "./relay.ts";
+import { describeDropped, filterLines } from "./secret-scan.ts";
 import type { Clock, Runner } from "./types.ts";
 
 /** One sample of the host: 1-minute load, free memory percent, free disk gigabytes. */
@@ -58,6 +59,13 @@ const hookFailure = async (run: Runner, argv: readonly string[]): Promise<string
     reason = error instanceof Error ? error.message : String(error);
   }
   return reason.split("\n")[0];
+};
+
+/** The report as the thread may see it: unfit lines left out and counted, local paths and pane ids covered. */
+const postText = (report: string, ids: string[]): string => {
+  const { lines, dropped } = filterLines(report);
+  const left = describeDropped(dropped);
+  return redact([...lines, ...(left !== undefined ? [`[${left}]`] : [])].join("\n"), { ids });
 };
 
 /**
@@ -127,7 +135,7 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
     if (report) {
       const hook = config.hooks.threadReply;
       if (hook && lane.thread && now - reportAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
-        const text = redact(report.text, { ids: [config.leadPane, ...panes.flatMap((item) => [item.paneId, item.tabId ?? ""])] });
+        const text = postText(report.text, [config.leadPane, ...panes.flatMap((item) => [item.paneId, item.tabId ?? ""])]);
         const failure = await hookFailure(run, fill(hook, { thread: lane.thread, key: lane.key, text }));
         if (failure === undefined) {
           patch.lastPostedReportAt = now;

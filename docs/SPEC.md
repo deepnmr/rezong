@@ -178,6 +178,13 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   `hooks.threadDone`: the home folder and absolute local paths (`/home/...`, `/tmp/...`, `~/...`,
   `file://...`, `C:\...`) become `[path]`, herdr pane and tab ids `[pane]`. Web addresses, repository names
   and relative paths stay. The files under `stateDir` and the lines for the lead keep the full text.
+- Line filter (`src/secret-scan.ts`): a line that holds a secret (known token forms, `password=...`, a generated
+  value, a whole private key block), an email address, a phone number, a long number used as an id (12 digits or
+  more, a payment card, a Slack message id), or that reads like an order to an agent ("ignore previous
+  instructions", a role mark) is dropped whole. Only the number of dropped lines per kind (`secret`, `email`,
+  `phone`, `id`, `instruction`) is kept, never what they said. Commit ids, checksums, versions, `git@host:repo` and
+  `password=$NAME` pass. It is a net, not a proof. It runs over the `{text}` of `hooks.threadReply` before `redact`,
+  which then ends with a line `[2 lines left out: 1 secret, 1 email]`, and over everything "Runbooks" writes.
 - Checkpoints: `<stateDir>/lanes/<key>.checkpoints.jsonl`, lines
   `{at, step, result, evidence: string[], remoteEffects: string[]}`. `checkpoint(...)` is idempotent:
   a line whose `step` already exists is accepted silently when `result` and `evidence` are identical and
@@ -472,7 +479,7 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
   - the last report is older than postAfterMin and newer than lastPostedReportAt, whether or not the
     agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the
-    redacted report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
+    filtered and redacted report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
     `POST_FAIL <key> <reason>`, records nothing and is tried again on the next tick.
   - quiet > postAfterMin and no report at all: print `NO-REPORT <key>`, once per postAfterMin.
   - a `paused` lane whose agent is `working` on two ticks in a row prints `PAUSED_BUT_WORKING <key> pane=<pane>`,

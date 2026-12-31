@@ -124,7 +124,9 @@ Key by key (defaults in parentheses):
   `thread-done` posts the text, then marks the thread as finished: a check on the first message (Slack), the
   topic closed (Telegram), the thread archived (Discord). When only the mark fails, `watch` prints `HOOK_NOTE`.
   `freshness` posts only when the hook and the lane's thread are both set.
-  Local paths and pane ids in `{text}` arrive as `[path]` and `[pane]`; `rezong send` itself sends
+  Local paths and pane ids in `{text}` arrive as `[path]` and `[pane]`, and `threadReply` gets no line with a
+  secret, an email address, a phone number, a long id or an order to an agent: a last line counts what was
+  left out, the full report is in the lane's `<key>.reports.jsonl`. `rezong send` and `rezong reply` themselves send
   your text as it is.
 
 A ready-made example is at [config.example.json](config.example.json). Unknown fields are
