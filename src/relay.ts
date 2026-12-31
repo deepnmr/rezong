@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import type { RezongConfig } from "./config.ts";
 import type { Herdr } from "./herdr.ts";
+import { inputLine } from "./input-line.ts";
 import type { Journal, ReportKind } from "./journal.ts";
 import type { Registry } from "./registry.ts";
 import type { Clock } from "./types.ts";
@@ -21,10 +22,14 @@ export type RelayDeps = {
 /** The lane cannot go on without an answer to these, so they do not wait for the next watch tick. */
 const URGENT: ReadonlySet<ReportKind> = new Set<ReportKind>(["question", "blocker"]);
 const PROMPT_TIMEOUT_MS = 15_000;
+const SCREEN_LINES = 60;
 
 const oneLine = (text: string): string => text.trim().replace(/\s*[\r\n]+\s*/g, " ");
 
-/** Records a report and prompts the lead pane when it is urgent. A lead that cannot be reached is a line, not an error. */
+/**
+ * Records a report and prompts the lead pane when it is urgent, unless something stands in the lead's input:
+ * the report would be joined to it and sent. A lead that cannot be reached is a line, not an error.
+ */
 export const reportLane = async (
   deps: RelayDeps,
   key: string,
@@ -36,6 +41,11 @@ export const reportLane = async (
   const lead = config.leadPane;
   if (!URGENT.has(kind) || lead === "" || (await registry.read(key))?.pane === lead) return [line];
   try {
+    const input = inputLine(await herdr.read(lead, SCREEN_LINES));
+    if (input !== "empty") {
+      const why = input === "text" ? "its input holds text" : "its input cannot be made out";
+      return [line, `PROMPT_DEFERRED ${lead} ${why}; watch prints the report`];
+    }
     await herdr.prompt(lead, oneLine(line), PROMPT_TIMEOUT_MS);
     return [line];
   } catch (error) {

@@ -11,6 +11,8 @@ import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.
 
 const T0 = Date.parse("2026-01-01T00:00:00.000Z");
 const LEAD = "w:p0";
+const RULE = "─".repeat(20);
+const EMPTY_INPUT = `${RULE}\n\n${RULE}\n~/project`;
 
 let state: ReturnType<typeof withState>;
 let world: World;
@@ -19,6 +21,7 @@ let deps: FlowDeps;
 beforeEach(() => {
   state = withState();
   world = newWorld();
+  world.screens[LEAD] = [EMPTY_INPUT];
   clock = fakeClock(T0);
   const run = fakeRunner(world);
   deps = {
@@ -67,6 +70,23 @@ describe("reportLane", () => {
       { pane: LEAD, text: "[REPORT] alpha | question | A or B? Please pick" },
       { pane: LEAD, text: "[REPORT] alpha | blocker | no key" },
     ]);
+  });
+
+  test("text the owner is typing in the lead pane is left alone; watch still prints the report", async () => {
+    await deps.registry.write(lane("alpha"));
+    for (const [screen, why] of [
+      [`${RULE}\nplease wait with\n${RULE}`, "its input holds text"],
+      ["no input to be seen", "its input cannot be made out"],
+    ] as const) {
+      world.screens[LEAD] = [screen];
+      expect(await reportLane(deps, "alpha", "question", "A or B?")).toEqual([
+        "[REPORT] alpha | question | A or B?",
+        `PROMPT_DEFERRED ${LEAD} ${why}; watch prints the report`,
+      ]);
+    }
+    expect(world.prompts).toEqual([]);
+    expect(world.typed).toEqual([]);
+    expect(await announced()).toHaveLength(2);
   });
 
   test("other kinds are recorded without a prompt", async () => {

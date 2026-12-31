@@ -125,7 +125,10 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   the lane exists.
 - Reports to the lead (`src/relay.ts`): the `report` command also prompts the display line, folded to one
   line, into `leadPane` when the kind is `question` or `blocker` (not when `leadPane` is empty or is the
-  lane's own pane). A failed prompt prints `PROMPT_FAIL <pane> <error>` and keeps exit 0: the report is
+  lane's own pane). Before that the lead's screen is read (`src/input-line.ts`): the input is what stands between
+  the last two `─` rules (numaru) or behind the last prompt sign (`>`, `❯`, `›`, `»`) near the end of the screen.
+  When it holds text, or no input can be made out, nothing is typed, since the report would be joined to what the
+  owner is writing: `PROMPT_DEFERRED <pane> <reason>`, exit 0, and the `REPORT` line of `watch` brings it. A failed prompt prints `PROMPT_FAIL <pane> <error>` and keeps exit 0: the report is
   recorded. `watch` prints every report it has not printed before as `REPORT <key> | <kind> | <text>`,
   one line each. The number printed per lane is kept in `<stateDir>/watch-reports.json`, written after
   printing (a crash repeats a line, never loses one). Lanes closed before any watch saw them are skipped.
@@ -429,7 +432,7 @@ API error string. Errors never show the bot token of a Telegram address.
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell unverified, 4 can-launch hold,
 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
-`UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+`UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `PROMPT_DEFERRED`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,

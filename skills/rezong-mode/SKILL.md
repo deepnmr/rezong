@@ -50,7 +50,8 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
    see [When a job has to wait](#when-a-job-has-to-wait).
 5. Relay lane reports into the job's thread in the owner's language. `rezong watch` prints each
    one as `REPORT <key> | <kind> | <text>`; a question or a blocker is also prompted straight into
-   your pane as `[REPORT] ...` (so it can show twice: answer it once). It is the lane speaking,
+   your pane as `[REPORT] ...` (so it can show twice: answer it once), unless something stands in your
+   input; then only `watch` brings it, so keep `watch` running. It is the lane speaking,
    not the owner. A question, a blocker or a `blocked` pane is yours to solve now:
    [references/lanes.md](references/lanes.md), "When a lane is stuck".
 6. Track side work with `rezong worklog add/note/close/list/find`.

@@ -92,6 +92,8 @@ More work for a job that already had a lane goes to that lane, which still knows
   activity. Lanes report milestones as they land, blockers and questions immediately.
   A `question` or `blocker` is also prompted into `leadPane`; if the lead cannot be reached the
   command adds `PROMPT_FAIL <pane> <error>` and still exits 0, because the report is recorded.
+  `PROMPT_DEFERRED <pane> <reason>` means that somebody is typing there, or that the input could not be made
+  out: nothing was typed, and the lead gets the report from `rezong watch`.
   `rezong watch` prints every new report once as `REPORT <key> | <kind> | <text>`.
 - `rezong checkpoint <key> --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]`
   records one finished step. It is idempotent: the same `step` with identical `result` and
