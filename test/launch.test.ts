@@ -197,6 +197,63 @@ test("a relative --cwd becomes absolute, so the goal is found in the session fol
   expect((await registry.read("alpha"))?.cwd).toBe(here);
 });
 
+test("a --cwd that is no folder is refused before anything is written or opened", async () => {
+  const { deps, world, briefFile, stateDir } = setup();
+  delete deps.folderExists;
+  for (const cwd of ["/nope/nothing", realpathSync(briefFile)])
+    for (const dryRun of [true, false])
+      expect(await launchLane(deps, { ...baseInput(briefFile), cwd, dryRun })).toEqual({
+        lines: [`no such folder: ${cwd} (--cwd)`],
+        code: 1,
+      });
+  expect((await launchLane(deps, baseInput(briefFile))).lines).toEqual(["no such folder: /repo (defaultCwd)"]);
+  expect(existsSync(stateDir)).toBe(false);
+  expect(world.calls).toEqual([]);
+});
+
+const refusing = (state: Setup, ...commands: string[]): LaunchDeps => ({
+  ...state.deps,
+  herdr: new Herdr(async (argv, options) =>
+    commands.includes(`${argv[1]} ${argv[2]}`)
+      ? { code: 1, out: "", err: "no pty\nleft" }
+      : state.deps.run(argv, options),
+  ),
+});
+
+test("an agent command that cannot be run closes the new tab and leaves no lane, so launch works again", async () => {
+  const state = setup();
+  const failed = await launchLane(refusing(state, "pane run"), baseInput(state.briefFile));
+  expect(failed).toEqual({ lines: ["STARTUP_ERROR alpha: the agent command could not be run: no pty left"], code: 3 });
+  expect(state.world.tabsClosed).toEqual(["w:t9"]);
+  expect(await state.registry.read("alpha")).toBeNull();
+
+  writeLaneSession(state.config, "alpha", START_MS, true);
+  expect((await launchLane(state.deps, baseInput(state.briefFile))).code).toBe(0);
+});
+
+test("a tab that cannot be closed after that is named", async () => {
+  const state = setup();
+  const { lines } = await launchLane(refusing(state, "pane run", "tab close"), baseInput(state.briefFile));
+  expect(lines[1]).toBe("TAB_LEFT alpha pane=w:p9 tab=w:t9 no pty left");
+});
+
+test("a reopen whose command cannot be run leaves the lane as it was", async () => {
+  const state = setup();
+  writeLaneSession(state.config, "alpha", START_MS - 3_600_000, false);
+  await state.registry.write(closedLane());
+  const before = await state.registry.read("alpha");
+  const { lines, code } = await reopenLane(refusing(state, "pane run"), followUp);
+  expect([lines.length, code]).toEqual([1, 3]);
+  expect(await state.registry.read("alpha")).toEqual(before);
+  expect(state.world.tabsClosed).toEqual(["w:t9"]);
+});
+
+test("the startup check reads the screen with the rows of a cut line joined", async () => {
+  const state = setup({ startupWaitSeconds: 0 });
+  await launchLane(withStatus(state, "idle"), baseInput(state.briefFile));
+  expect(state.world.calls).toContainEqual(["herdr", "pane", "read", "w:p9", "--lines", "30", "--source", "recent-unwrapped"]);
+});
+
 test("--cwd follows a link to the folder the agent will report, and knows ~", async () => {
   const { deps, registry, briefFile, stateDir } = setup({ startupWaitSeconds: 0 });
   mkdirSync(join(stateDir, "real"), { recursive: true });

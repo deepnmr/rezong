@@ -28,7 +28,7 @@ rezong launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M
   `rezong thread ... create` printed, as it stands. Without it the lane's reports are never posted by `freshness`, nor its end by the
   done hook.
 - `--model` defaults to `defaultModel`, `--cwd` to `defaultCwd`; a relative `--cwd` starts
-  from where you call `launch`.
+  from where you call `launch`. One that is no folder is refused before anything is opened.
 - `--dry-run` prints the assembled brief and the agent argv, then stops - use it to review.
 
 ### The assembled brief footer
@@ -56,7 +56,8 @@ after 15 s) until `startupWaitSeconds`:
 | `STARTUP_NO_GOAL ... last lines: <tail>` | 3 | agent ready but no active goal before timeout | read the tail; prompt the lane to set its goal or relaunch |
 | `STARTUP_UNCONFIRMED (<status>) ... last lines: <tail>` | 3 | timeout without a ready status | read the tail; investigate the pane, relaunch if dead |
 | `STARTUP_ERROR <key>: pane gone` | 3 | the pane vanished with no claim | relaunch; tell the owner if it repeats |
-| `STARTUP_ERROR <key>: <screen line>` | 3 | the screen names a known failure: missing module or command, key, usage limit, model | fix that cause (or tell the owner), then relaunch |
+| `STARTUP_ERROR <key>: the agent command could not be run: <reason>` | 3 | herdr did not take the command; the tab is closed again and there is no lane (printed without `LAUNCHED`) | fix the reason, then the same `launch` again; close a tab named by `TAB_LEFT` yourself |
+| `STARTUP_ERROR <key>: <screen line>` | 3 | the screen names a known failure: missing module or command, key, usage or rate limit, quota, model | fix that cause (or tell the owner), then relaunch |
 
 ### Adopt
 

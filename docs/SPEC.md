@@ -71,7 +71,7 @@ A nonzero exit or unparsable output throws `HerdrError` with the argv and stderr
 
 - `panes()` -> `herdr pane list` -> `result.panes[]`: `{pane_id, workspace_id, agent?, agent_status?}`.
 - `agents()` -> `herdr agent list` -> `result.agents[]`: `{pane_id, tab_id, workspace_id, agent, agent_status, cwd, terminal_title}`.
-- `read(paneId, lines)` -> `herdr pane read <id>` -> `result.content` (string); return the last `lines` non-empty-trimmed-right lines joined.
+- `read(paneId, lines, {unwrapped?})` -> `herdr pane read <id> --lines <n>` -> the plain screen text; return the last `lines` non-empty-trimmed-right lines joined. `unwrapped` adds `--source recent-unwrapped`, which joins the rows of a line cut at the width of the pane.
 - `tabCreate({workspaceId?, cwd, label, env})` -> `herdr tab create --no-focus --cwd <cwd> --label <label> [--workspace <id>] [--env K=V ...]` -> `{tabId: result.tab_id, paneId: result.root_pane.pane_id}`.
 - `run(paneId, argv)` -> `herdr pane run <id> <argv...>`: starts the agent in the tab's pane.
 - `prompt(paneId, text, timeoutMs)` -> `herdr agent prompt <id> <text> --wait --until idle --until working --until blocked --until done --timeout <ms>`; returns the observed state string, or `"unconfirmed"` on timeout (exit nonzero whose stderr mentions timeout), rethrows otherwise. This is the ONE delivery path for text to an agent. herdr refuses `agent prompt` with the error code `agent_not_ready`, before any input is sent, for agents it does not recognise as ready, which includes every numaru lane. Only on that code, and only while `agent list` shows a numaru agent as `idle`, `working` or `done` and `pane process-info` shows a foreground process group other than the shell's that holds `nmr`, the text (control characters and newlines turned into spaces) is typed with `herdr pane send-text`, followed after 400 ms and a repeat of both checks by `send-keys Enter`. The status is then read again, up to 10 times 500 ms apart: `working` is returned when the agent was not `working` right before Enter and is now, else `"unconfirmed"`. An agent that was already working therefore always gives `"unconfirmed"`: its status cannot show that the text arrived. In any other state (a shell would run the text, a `blocked` agent would take it as an answer) nothing is typed and the error is rethrown; if that state appears after typing, only `Enter` is withheld and a "not submitted" error is thrown.
@@ -251,7 +251,8 @@ pull request); nothing is cached, and a check that throws is a failed check.
 
 `launch <key> --title T --brief FILE --done TEXT [--thread REF] [--model M] [--cwd DIR] [--dry-run]`
 
-1. Refuse a registered key, a missing brief file, done-syntax errors, or (unless herdr) a pane-less host.
+1. Refuse, before anything is written or opened, a registered key or an unreadable lane file of that name, a missing
+   brief file, done-syntax errors, and a `--cwd` (or `defaultCwd`) that is no folder; with `--dry-run` too.
 2. Assemble the lane brief at `<stateDir>/lanes/<key>.brief.md`: the owner's brief verbatim, then a
    footer block that tells the lane its key, thread, done signals, how to report
    (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
@@ -270,17 +271,22 @@ pull request); nothing is cached, and a check that throws is a failed check.
 5. `tabCreate({workspaceId: laneWorkspace || undefined, cwd, label: key, env: {REZONG_CONFIG, REZONG_STATE_DIR}})`
    (plus `REZONG_LEAD_PANE` when the lead has it in its own environment),
    register the lane (`status working`), then `run(pane, fill(agentCommand))` with the prompt as the
-   `{prompt}` argument.
+   `{prompt}` argument. When that fails, `STARTUP_ERROR <key>: the agent command could not be run: <reason>` (exit 3) is
+   all that is printed: the new tab is closed and the lane taken off the registry, so the same `launch` can be given
+   again (after a `reopen` the lane is as it was before). `TAB_LEFT <key> pane=<p> tab=<t> <reason>` names a tab that
+   could not be closed.
 6. Startup check, polling every 10 s until `startupWaitSeconds` from the start (first poll after 15 s):
    - the lane claimed done (registry `claim` set) -> `STARTUP_DONE <key>` (exit 0);
    - the lane claimed a part (registry `partial` set) -> `STARTUP_OK <key> <pane>` (exit 0);
    - pane vanished and no claim -> `STARTUP_ERROR <key>: pane gone` (exit 3);
    - agent status `idle|working|blocked` AND the numaru goal for this lane is active -> `STARTUP_OK <key> <pane>` (exit 0);
-   - the agent is not `working` and one of the last 20 screen lines names a known start failure (missing module or
-     command, no or bad key, usage limit, unknown model) -> `STARTUP_ERROR <key>: <that line>` (exit 3) at once;
+   - the agent is not `working` and one of the last 20 screen lines, read unwrapped, names a known start failure
+     (`src/start-failure.ts`: missing module or command, no or bad key, usage or rate limit, 429, quota or credit used
+     up, unknown model) -> `STARTUP_ERROR <key>: <that line>` (exit 3) at once. The typed prompt, paths, names of three or
+     more words joined by dashes (lane keys), lines of source code and a skipped extension do not count;
    - timeout with ready status but no goal -> `STARTUP_NO_GOAL ... last lines: <screen tail>` (exit 3);
    - timeout otherwise -> `STARTUP_UNCONFIRMED (<status>) ... last lines: ...` (exit 3).
-   Every outcome is also printed as `LAUNCHED <key> pane=<p> tab=<t>` first.
+   Every outcome of this check is also printed as `LAUNCHED <key> pane=<p> tab=<t>` first.
 
 `adopt <key> --pane ID --title T --brief FILE --done TEXT [--thread REF]` registers an existing agent
 pane as a lane (status working, tab from the agent list when known) without starting anything. The path of the
@@ -711,7 +717,7 @@ still works as `--thread` beside `--to`.
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
+(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TAB_LEFT`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
 `DISTILL`, `DISTILL_*`, `CANDIDATE`, `RUNBOOK`, `RUNBOOK_*`, `FAMILY`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `REVIEW_WITHDRAWN`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `TORN_LINE`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,

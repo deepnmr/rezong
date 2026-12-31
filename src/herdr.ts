@@ -18,7 +18,10 @@ export class HerdrError extends Error {
   /** The error code herdr reported, never read from the argv, which carries free prompt text. */
   readonly code: string | undefined;
 
-  constructor(argv: readonly string[], stderr: string) {
+  constructor(
+    argv: readonly string[],
+    readonly stderr: string,
+  ) {
     super(`herdr failed: ${argv.join(" ")}: ${stderr}`);
     this.code = errorCode(stderr);
   }
@@ -100,10 +103,14 @@ export class Herdr {
     return list.map(toPane);
   }
 
-  /** Returns the last `lines` lines of the pane screen, right-trimmed, with trailing empty lines dropped. */
-  async read(paneId: string, lines: number): Promise<string> {
+  /**
+   * Returns the last `lines` lines of the pane screen, right-trimmed, with trailing empty lines dropped.
+   * `unwrapped` joins the rows of a line that was cut at the width of the pane.
+   */
+  async read(paneId: string, lines: number, options: { unwrapped?: boolean } = {}): Promise<string> {
     // `pane read` answers with the raw screen text, not with the JSON envelope the other commands use.
     const full = ["herdr", "pane", "read", paneId, "--lines", String(lines + 10)];
+    if (options.unwrapped === true) full.push("--source", "recent-unwrapped");
     const { code, out, err } = await this.runner(full);
     if (code !== 0) throw new HerdrError(full, err);
     const trimmed = out.split("\n").map((line) => line.replace(/\s+$/, ""));

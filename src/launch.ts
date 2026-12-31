@@ -1,12 +1,12 @@
 // Lane launch and adopt, per docs/SPEC.md "Launch".
 
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { readFile, mkdir, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { configPath, envVar, fill, underHome, type RezongConfig } from "./config.ts";
-import type { Herdr } from "./herdr.ts";
+import { HerdrError, type Herdr } from "./herdr.ts";
 import { reportPath, reportShape } from "./lane-report.ts";
 import { Registry, REOPENED_NOTE, validKey, withStatus, type Lane } from "./registry.ts";
 import { runbooksFor } from "./runbooks.ts";
@@ -14,6 +14,7 @@ import { parseDone } from "./signals.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
 import { withNewWork } from "./partial.ts";
 import { goalActive, laneGoalActive, laneSessionId, sessionDirFor, sessionText } from "./sessions.ts";
+import { startFailure } from "./start-failure.ts";
 import type { Clock, Runner } from "./types.ts";
 
 export type LaunchDeps = {
@@ -92,6 +93,9 @@ type AdoptInput = {
   thread?: string;
 };
 
+const isFolder = (deps: LaunchDeps, path: string): boolean =>
+  deps.folderExists?.(path) ?? statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
 /** Shared launch/adopt validations; refusal lines, or the brief text when valid. */
 const validate = async (
   registry: Registry,
@@ -120,30 +124,6 @@ const validate = async (
 
 const READY = new Set(["idle", "working", "blocked"]);
 
-const START_FAILURES = [
-  /cannot find (module|package)|module not found/i,
-  /command not found|: not found$/i,
-  /\b(no|missing|invalid|incorrect) (api key|credentials)\b|\bapi[ _-]?key\b.{0,40}\b(missing|not found|not set|required|invalid)\b/i,
-  /\bnot logged in\b|\bauthentication[ _](failed|error)\b/i,
-  /\blimit\b.{0,40}\b(reached|exceeded)\b|\b(hit|reached|exceeded) (your|the)\b.{0,30}\blimit\b|quota exceeded|insufficient_quota/i,
-  /\b(unknown|no such|invalid) model\b|\bmodel\b.{0,80}\b(not found|does not exist|not available|not supported)\b/i,
-];
-
-/**
- * The screen line that says why the agent did not start, leaving out the typed command with its prompt and,
- * for a session opened again, what it shows from `earlier`: the limit that stopped it is no news.
- */
-const startFailure = (screen: string, key: string, earlier: string): string | undefined =>
-  screen
-    .split("\n")
-    .map((line) => line.trim())
-    .find(
-      (line) =>
-        !line.includes(`You are the ${key} lane`) &&
-        START_FAILURES.some((known) => known.test(line)) &&
-        !earlier.includes(JSON.stringify(line).slice(1, -1)),
-    );
-
 /** The folder as the agent itself will name it: absolute and without links, which its session folder is named after. */
 const laneFolder = async (path: string): Promise<string> => {
   const absolute = resolve(underHome(path, homedir()));
@@ -164,16 +144,49 @@ const openTab = (deps: LaunchDeps, key: string, cwd: string): Promise<{ tabId: s
   });
 };
 
+/**
+ * Puts the lane on record and starts its agent. When that fails, the new tab is closed and `undo` takes the record
+ * back, so that the same command can be given again; the lines say why.
+ */
+const startAgent = async (
+  { herdr }: LaunchDeps,
+  { key, tabId, paneId }: { key: string; tabId: string; paneId: string },
+  argv: readonly string[],
+  record: () => Promise<unknown>,
+  undo: () => Promise<unknown>,
+): Promise<string[] | undefined> => {
+  const reason = (error: unknown): string => {
+    const said = error instanceof HerdrError ? error.stderr.trim() || "herdr gave no reason" : String(error);
+    return said.replace(/\s+/g, " ");
+  };
+  try {
+    await record();
+    await herdr.run(paneId, argv);
+    return undefined;
+  } catch (error) {
+    const lines = [`STARTUP_ERROR ${key}: the agent command could not be run: ${reason(error)}`];
+    try {
+      await herdr.tabClose(tabId);
+    } catch (closeError) {
+      lines.push(`TAB_LEFT ${key} pane=${paneId} tab=${tabId} ${reason(closeError)}`);
+    }
+    await undo();
+    return lines;
+  }
+};
+
 export const launchLane = async (
   deps: LaunchDeps,
   input: LaunchInput,
 ): Promise<{ lines: string[]; code: 0 | 1 | 3 }> => {
-  const { config, herdr, registry, clock } = deps;
+  const { config, registry, clock } = deps;
   const checked = await validate(registry, input, true);
   if ("errors" in checked) return { lines: checked.errors, code: 1 };
 
   const launchStartMs = clock.now();
   const cwd = await laneFolder(input.cwd ?? config.defaultCwd);
+  if (!isFolder(deps, cwd))
+    return { lines: [`no such folder: ${cwd} (${input.cwd === undefined ? "defaultCwd" : "--cwd"})`], code: 1 };
   const model = input.model ?? config.defaultModel;
   const assembled = assembleBrief(deps, {
     key: input.key,
@@ -211,10 +224,11 @@ export const launchLane = async (
     lastActivityAt: now,
     history: [{ at: new Date(now).toISOString(), status: "working", note: "launched" }],
   };
-  await registry.write(lane);
-  await herdr.run(paneId, argv);
+  const opened = { key: input.key, tabId, paneId };
+  const failed = await startAgent(deps, opened, argv, () => registry.write(lane), () => registry.remove(input.key));
+  if (failed) return { lines: failed, code: 3 };
 
-  const started = await awaitStartup(deps, input.key, paneId, launchStartMs, () =>
+  const started = await awaitStartup(deps, opened, prompt, launchStartMs, () =>
     laneGoalActive(config.sessionsDir, cwd, input.key, launchStartMs)
       ? laneSessionId(config.sessionsDir, cwd, input.key, launchStartMs)
       : undefined,
@@ -228,8 +242,8 @@ export const launchLane = async (
  */
 const awaitStartup = async (
   deps: LaunchDeps,
-  key: string,
-  paneId: string,
+  { key, paneId }: { key: string; paneId: string },
+  prompt: string,
   launchStartMs: number,
   activeSession: () => string | undefined,
   earlier = "",
@@ -265,7 +279,7 @@ const awaitStartup = async (
     }
     // A working agent may well read or print such words; one that failed to start is not working.
     if (status !== "working") {
-      const failure = startFailure(await herdr.read(paneId, 20), key, earlier);
+      const failure = startFailure(await herdr.read(paneId, 20, { unwrapped: true }), prompt, earlier);
       if (failure !== undefined) {
         lines.push(`STARTUP_ERROR ${key}: ${failure}`);
         return { lines, code: 3 };
@@ -296,7 +310,7 @@ const reopenRefusals = async (deps: LaunchDeps, lane: Lane, input: ReopenInput):
   const parsed = parseDone(input.done ?? lane.done);
   if ("errors" in parsed) refusals.push(...parsed.errors);
   // The close removes a clean worktree that carries the lane's name, and that may have been its own folder.
-  if (!(deps.folderExists ?? existsSync)(lane.cwd))
+  if (!isFolder(deps, lane.cwd))
     refusals.push(`the folder of lane "${lane.key}" is gone: make ${lane.cwd} again first (git worktree add)`);
 
   // Two agents on one session file would write over each other.
@@ -313,7 +327,7 @@ export const reopenLane = async (
   deps: LaunchDeps,
   input: ReopenInput,
 ): Promise<{ lines: string[]; code: 0 | 1 | 3 }> => {
-  const { config, herdr, registry, clock } = deps;
+  const { config, registry, clock } = deps;
   const { key } = input;
   const lane = await registry.read(key);
   if (lane === null) return { lines: [`unknown lane "${key}"`], code: 1 };
@@ -346,7 +360,9 @@ export const reopenLane = async (
   await writeFile(textPath, assembled);
   const { tabId, paneId } = await openTab(deps, key, lane.cwd);
   const startIso = new Date(startMs).toISOString();
-  await registry.update(key, (fresh) => {
+  let previous: Lane | undefined;
+  const reopened = (fresh: Lane): Lane => {
+    previous = fresh;
     const { claim: _claim, pausedFrom: _from, pausedWork: _work, lastNudgeAt: _nudge, claimAnnounced: _said, ...kept } =
       withNewWork(fresh, startIso);
     return {
@@ -357,15 +373,19 @@ export const reopenLane = async (
       session,
       lastActivityAt: startMs,
     };
-  });
-  await herdr.run(paneId, argv);
+  };
+  const undo = async (): Promise<void> => {
+    if (previous) await registry.write(previous);
+  };
+  const failed = await startAgent(deps, { key, tabId, paneId }, argv, () => registry.update(key, reopened), undo);
+  if (failed) return { lines: failed, code: 3 };
 
   // The goal of the time before may still stand as active, so only a file that went on counts.
   const activeAgain = (): string | undefined => {
     const now = sessionText(config.sessionsDir, lane.cwd, session) ?? "";
     return now.length > before.length && goalActive(now) ? session : undefined;
   };
-  const started = await awaitStartup(deps, key, paneId, startMs, activeAgain, before);
+  const started = await awaitStartup(deps, { key, paneId }, prompt, startMs, activeAgain, before);
   const head = `REOPENED ${key} pane=${paneId} tab=${tabId} session=${session}`;
   return { lines: [head, ...started.lines], code: started.code };
 };
