@@ -160,6 +160,10 @@ They hold for the lead and for every lane; put the ones that matter for a job in
   lies, not the secret.
 - **Destructive steps happen once.** Delete, send, pay, publish, submit: check the target, do it one
   time, then look at the result. If you cannot tell whether it worked, find out; do not press again.
+- **Merge only through the gate.** `rezong merge-gate <owner>/<repo>#<n> --merge`, never a bare `gh pr merge`:
+  it takes a CLEAR for exactly the head commit and green checks, and merges that commit and no later one. The
+  review comes from someone who did not make the pull request. Write this into the brief of every lane that is
+  to merge; how to record a review is in [references/lanes.md](references/lanes.md), "Review and merge".
 - **Clean up after a merge.** Closing a lane removes the clean worktree that carries its name. What is left
   of a merged job, a `WORKTREE_KEPT` folder and the local branch, you remove yourself, without force: if git
   refuses, there is work in it that is not saved elsewhere, so look at that first.
@@ -185,6 +189,8 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `report` | append a lane report and bump its activity; a question or blocker is prompted to the lead |
 | `checkpoint` | record one finished step idempotently |
 | `checkpoints` | print the lane's checkpoints as JSON lines |
+| `review-receipt` | record a reviewer's verdict on the reviewed commit of a pull request, if that is still its head |
+| `merge-gate` | pass a pull request whose head has a CLEAR and green checks; `--merge` merges exactly that commit |
 | `worklog` | event-sourced worklog; entries print as JSON lines |
 | `sync` | print the lane table and registry/herdr drift; `--all` adds closed lanes, `--write` records session ids |
 | `boot` | read-only state summary after a restart |
@@ -201,7 +207,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `catalog` | list all commands, or print one usage block |
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell
-unverified, 4 can-launch hold, 1 usage or unexpected error.
+unverified, 4 can-launch hold, 5 refused by the review or merge gate, 1 usage or unexpected error.
 
 ## Writing on the messenger
 

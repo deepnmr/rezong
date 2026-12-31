@@ -24,6 +24,18 @@ export type FakeTree = {
   unpushed?: number;
   /** The checked-out commit; excluding it from a rev-list leaves nothing. */
   head?: string;
+  /** What `git log -g --format="%H %gs"` prints: how HEAD moved in this folder. */
+  reflog?: string[];
+};
+
+export type FakePull = {
+  state: string;
+  headRefOid: string;
+  headRefName?: string;
+  isDraft?: boolean;
+  commits?: { oid: string }[];
+  statusCheckRollup?: Record<string, string>[];
+  mergeCommit?: { oid: string } | null;
 };
 
 export type World = {
@@ -58,6 +70,8 @@ export type World = {
   mergeCommit: string | null;
   /** The head commit gh reports for a pull request. */
   headCommit: string;
+  /** Pull requests with more to them than a state, by "owner/repo#n"; `gh pr merge` works on these. */
+  pulls: Record<string, FakePull>;
   /** npm view answers by "name@version": the printed version or "" for a 404. */
   published: Record<string, string>;
   /** Exit codes (or whole results) of every other program, by its argv joined with spaces; absent = 1. */
@@ -91,6 +105,7 @@ export const newWorld = (): World => ({
   refs: {},
   mergeCommit: MERGE_SHA,
   headCommit: HEAD_SHA,
+  pulls: {},
   published: {},
   commands: {},
   calls: [],
@@ -133,6 +148,7 @@ const fakeGit = (world: World, dir: string, args: readonly string[]): ExecResult
   }
   if (command === "rev-parse --show-toplevel") return said(`${tree.path}\n`);
   if (args[0] === "status") return said(tree.changes ?? "");
+  if (args[0] === "log") return said((tree.reflog ?? []).map((line) => `${line}\n`).join(""));
   if (args[0] === "remote") return said(repo.remotes.map((name) => `${name}\n`).join(""));
   if (args[0] === "cat-file") return args[2] === `${tree.head}^{commit}` ? said("") : fatal("Not a valid object name");
   if (args[0] === "rev-list") return said(`${tree.head && args.includes(tree.head) ? 0 : (tree.unpushed ?? 0)}\n`);
@@ -224,6 +240,18 @@ export const fakeRunner = (world: World): Runner => {
     if (program === "gh") {
       const repo = flag(argv, "--repo") ?? "";
       const number = argv[3] ?? "";
+      const pull = world.pulls[`${repo}#${number}`];
+      if (pull && b === "merge") {
+        if (flag(argv, "--match-head-commit") !== pull.headRefOid)
+          return { code: 1, out: "", err: "GraphQL: Head branch was modified. Review and try the merge again." };
+        pull.state = "MERGED";
+        pull.mergeCommit = { oid: MERGE_SHA };
+        return { code: 0, out: "", err: "" };
+      }
+      if (pull) {
+        const fields = (flag(argv, "--json") ?? "").split(",") as (keyof FakePull)[];
+        return { code: 0, out: JSON.stringify(Object.fromEntries(fields.map((name) => [name, pull[name]]))), err: "" };
+      }
       const state = world.refs[`${repo}#${number}`];
       if (!state) return { code: 1, out: "", err: "not found" };
       const mergeCommit = state === "MERGED" && world.mergeCommit !== null ? { oid: world.mergeCommit } : null;

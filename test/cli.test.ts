@@ -250,3 +250,18 @@ test("send telegram checks the thread ref before it sends", async () => {
   expect(code).toBe(1);
   expect(err).toContain('ERROR telegram: --thread takes <topic>, <chat> or <chat>:<topic>, got "-1001:x"');
 });
+
+test("review-receipt takes one source for the verdict, merge-gate a method only with --merge", async () => {
+  const receipt = ["review-receipt", "acme/site#42", "--sha", "b".repeat(40)];
+  for (const [args, problem] of [
+    [receipt, "either --verdict or --from"],
+    [[...receipt, "--verdict", "CLEAR", "--from", "x"], "either --verdict or --from"],
+    [[...receipt, "--verdict", "clear"], "--verdict must be CLEAR or BLOCK"],
+    [["merge-gate", "acme/site#42", "--method", "squash"], "--method goes with --merge"],
+    [["merge-gate", "acme/site#42", "--merge", "--method", "force"], "--method must be one of"],
+  ] as const) {
+    const { err, code } = await run(...args);
+    expect(code).toBe(1);
+    expect(err).toContain(problem);
+  }
+});

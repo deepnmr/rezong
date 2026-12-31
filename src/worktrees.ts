@@ -16,7 +16,7 @@ export type Worktree = {
 
 const GIT_TIMEOUT_MS = 30_000;
 
-const git = (run: Runner, folder: string, ...args: string[]): Promise<ExecResult> =>
+export const git = (run: Runner, folder: string, ...args: string[]): Promise<ExecResult> =>
   run(["git", "--no-optional-locks", "-C", folder, ...args], { timeoutMs: GIT_TIMEOUT_MS });
 
 const reason = ({ code, err }: ExecResult): string => err.replace(/\s+/g, " ").trim() || `exit ${code}`;

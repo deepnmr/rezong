@@ -38,6 +38,18 @@ const REF = /^([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)#(\d+)$/;
 const ADDRESS = /^https?:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/(pull|issues)\/(\d+)(?:[/?#]\S*)?$/;
 const PACKAGE = /^(?:@[a-z0-9~][\w.~-]*\/)?[a-z0-9~][\w.~-]*$/i;
 
+export type PullRef = { repo: string; number: number };
+
+/** Reads `<owner>/<repo>#<n>`, or the GitHub address of a page of that kind. */
+const readRef = (text: string, page: "pull" | "issues"): PullRef | undefined => {
+  const ref = REF.exec(text);
+  if (ref) return { repo: ref[1] as string, number: Number(ref[2]) };
+  const address = ADDRESS.exec(text);
+  return address?.[2] === page ? { repo: address[1] as string, number: Number(address[3]) } : undefined;
+};
+
+export const pullRef = (text: string): PullRef | undefined => readRef(text, "pull");
+
 /** Parse a done text (signals joined by " and ") into signals or syntax errors. */
 export const parseDone = (text: string): { signals: Signal[] } | { errors: string[] } => {
   const split = splitSignals(text);
@@ -62,10 +74,8 @@ const parseSignal = (raw: string, [head, ...words]: readonly Word[]): Signal | s
     case "closed": {
       const kind = head.text;
       const page = kind === "merged" ? "pull" : "issues";
-      const ref = REF.exec(rest);
-      if (ref) return { kind, raw, repo: ref[1] as string, number: Number(ref[2]) };
-      const address = ADDRESS.exec(rest);
-      if (address?.[2] === page) return { kind, raw, repo: address[1] as string, number: Number(address[3]) };
+      const ref = readRef(rest, page);
+      if (ref) return { kind, raw, ...ref };
       return `malformed repo ref in "${raw}" (expected <owner>/<repo>#<n> or https://github.com/<owner>/<repo>/${page}/<n>)`;
     }
     case "published": {

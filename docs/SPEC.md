@@ -11,7 +11,7 @@ scratch against the herdr CLI and numaru session formats documented below.
 ## Platform
 
 - Bun >= 1.5, TypeScript, no runtime dependencies.
-- External programs: `herdr` (sessions live in it), `gh` (merged/closed signals), `npm` (published signal),
+- External programs: `herdr` (sessions live in it), `gh` (merged/closed signals, review and merge gate), `npm` (published signal),
   `git` (unpushed work and worktrees at closing),
   `nmr` (the default agent). All invoked as argv arrays, never shell strings.
 - The runner never throws for a program it cannot start: 127 = missing, 126 = not runnable, 124 = stopped after
@@ -375,6 +375,35 @@ there is none, the worktree the `cwd` itself is in. No repository, no such folde
   folder: `WORKTREE_REMOVED <key> <path>`. Branches stay. `WORKTREE_KEPT <key> <path> -> <reason>` when git refuses,
   the tab did not close, or another open lane or agent is in the folder.
 
+## Review and merge (`src/review-gate.ts`)
+
+- `review-receipt <pull request> --sha SHA (--verdict CLEAR|BLOCK | --from FILE) [--by NAME]`: records what a
+  review of commit SHA (all 40 digits) came to. The pull request is named as in a `merged` signal. SHA must still be
+  the head on GitHub, else `RECEIPT_REFUSED <pr> reviewed <sha>, but the head is now <sha>`, exit 5. Recorded:
+  `REVIEW_RECORDED <pr> <verdict> <sha>`, and one line `{at, repo, number, sha, verdict, by?, pane?}` appended (fsync)
+  to `<stateDir>/reviews.jsonl`, which is only ever added to.
+  - `--from` takes the last verdict line of the reviewer's text, Markdown left aside: `CLEAR` or `BLOCK` (`BLOCKED`) in
+    capitals at the start of a line, or whatever follows `Verdict:` / `판정:`. CLEAR must stand alone on its line, BLOCK may go on. No verdict
+    line, or a last one that is neither ("CLEAR once X is fixed", "CLEAR or BLOCK"), records nothing: exit 1, and an
+    earlier line is not used instead.
+  - A lane cannot review the pull request it made: refused with exit 5 when `HERDR_PANE_ID` is the pane of a lane (an
+    open one before closed ones) and the lane's done text has a `merged` signal for it, or its head branch is `<key>`
+    or `.../<key>`, or the HEAD reflog of the lane's git folders (see Worktrees) says that one of its commits was
+    made there (a mere checkout does not count). This catches mistakes, not deceit: pane and `--by` are what the
+    caller says of itself. In a folder that two lanes share, the reviewer counts as the maker too; the lead then
+    records the verdict from its own pane.
+- `merge-gate <pull request>`: `gh pr view --json state,isDraft,headRefOid,statusCheckRollup`. `GATE_PASSED <pr> <sha> checks=<n>
+  reviewed=<time>`, exit 0, only when it is open, no draft, the newest receipt for exactly this head is CLEAR, at least one
+  check succeeded, and none failed or is unfinished. Skipped and neutral checks count for nothing, so an empty or
+  all-skipped list is refused; an unknown result is a failure; a cancelled run is left out when a later run of the same check and
+  workflow exists. Otherwise one `GATE_REFUSED <pr> <reason>` per reason, exit 5. When gh or the receipts cannot be read (one broken
+  line is enough, it may be a BLOCK): `GATE_UNKNOWN <pr> <error>`, exit 1.
+- `merge-gate <pull request> --merge [--method merge|squash|rebase]` (default `merge`): after a pass, one
+  `gh pr merge --match-head-commit <the checked sha>`, so that GitHub refuses when a commit has arrived since. Then the
+  pull request is read again, whatever gh said: merged at that head -> `MERGED <pr> <merge commit> head=<sha>`; gh refused ->
+  `MERGE_REFUSED <pr> <error>`, exit 5; accepted or timed out but still open (a merge queue), or not readable ->
+  `MERGE_UNVERIFIED <pr> ...`, exit 3. It is never tried a second time.
+
 ## Pause (`src/pause.ts`)
 
 `pause <key> [--note]` / `resume <key>`: deliver `/goal pause` (resp. `/goal resume`) via
@@ -509,9 +538,10 @@ API error string. Errors never show the bot token of a Telegram address.
 ## CLI contract
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause or tell unverified, 4 can-launch hold,
-1 usage or unexpected error. All output lines are stable machine-readable prefixes
+5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
-`UNPUSHED`, `WORKTREE_*`, `TICK_FAIL`, `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `PROMPT_DEFERRED`, `NUDGED`, `POSTED`,
+`UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
+`SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `PROMPT_DEFERRED`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,

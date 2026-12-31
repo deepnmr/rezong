@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // rezong CLI: parses one subcommand, wires the modules, prints their lines,
-// and exits with the documented code (0 ok, 2 verify fail, 3 unverified, 4 hold, 1 usage/unexpected).
+// and exits with the documented code (0 ok, 2 verify fail, 3 unverified, 4 hold, 5 review or merge gate, 1 usage/unexpected).
 
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -22,6 +22,7 @@ import { claimPartial, parseProgress } from "./partial.ts";
 import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
 import { reportLane } from "./relay.ts";
+import { MERGE_METHODS, mergeGate, reviewReceipt, VERDICTS, type MergeMethod, type ReviewDeps, type Verdict } from "./review-gate.ts";
 import { tellLane } from "./tell.ts";
 import { fetchHttp, realClock, spawnRunner } from "./types.ts";
 import { UsageError } from "./usage.ts";
@@ -72,6 +73,14 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "record one finished step idempotently",
   },
   checkpoints: { usage: "checkpoints <key>", desc: "print the lane's checkpoints as JSON lines" },
+  "review-receipt": {
+    usage: "review-receipt <owner/repo#n> --sha SHA (--verdict CLEAR|BLOCK | --from FILE) [--by NAME]",
+    desc: "record a reviewer's verdict on the reviewed commit of a pull request, if that is still its head",
+  },
+  "merge-gate": {
+    usage: "merge-gate <owner/repo#n> [--merge [--method merge|squash|rebase]]",
+    desc: "pass a pull request whose head has a CLEAR and green checks; --merge merges exactly that commit",
+  },
   worklog: {
     usage: "worklog add <title> --source S | note <id> --text T | close <id> --result R | list [--open] | find <text>",
     desc: "event-sourced worklog; entries print as JSON lines",
@@ -197,6 +206,7 @@ const main = async (argv: string[]): Promise<number> => {
   const launchDeps: LaunchDeps = { config, herdr, registry, run: spawnRunner, clock, cliPath };
   const flowDeps: FlowDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
   const monitorDeps: MonitorDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
+  const reviewDeps: ReviewDeps = { stateDir: config.stateDir, registry, run: spawnRunner, clock };
   const heavyDeps: HeavyDeps = { config, clock, host };
   const opsDeps: OpsDeps = {
     config,
@@ -429,6 +439,47 @@ const main = async (argv: string[]): Promise<number> => {
       const key = needPos(cmd, positionals, 0, "key");
       for (const item of await journal.checkpoints(key)) console.log(JSON.stringify(item));
       return 0;
+    }
+
+    case "review-receipt": {
+      const { values, positionals } = parseCommand({
+        args: rest,
+        options: {
+          sha: { type: "string" },
+          verdict: { type: "string" },
+          from: { type: "string" },
+          by: { type: "string" },
+        },
+        allowPositionals: true,
+      });
+      const { from } = values;
+      const verdict = values.verdict as Verdict | undefined;
+      if ((verdict === undefined) === (from === undefined))
+        throw new UsageError(`${cmd}: give either --verdict or --from\n${usageOf(cmd)}`);
+      if (verdict !== undefined && !VERDICTS.includes(verdict))
+        throw new UsageError(`${cmd}: --verdict must be CLEAR or BLOCK`);
+      const input = {
+        pull: needPos(cmd, positionals, 0, "owner/repo#n"),
+        sha: need(cmd, values.sha, "sha"),
+        ...(values.by !== undefined ? { by: values.by } : {}),
+        ...(verdict !== undefined ? { verdict } : { from: need(cmd, from, "from") }),
+      };
+      return emit(await reviewReceipt(reviewDeps, input, process.env["HERDR_PANE_ID"]));
+    }
+
+    case "merge-gate": {
+      const { values, positionals } = parseCommand({
+        args: rest,
+        options: { merge: { type: "boolean" }, method: { type: "string" } },
+        allowPositionals: true,
+      });
+      const method = (values.method ?? "merge") as MergeMethod;
+      if (!MERGE_METHODS.includes(method))
+        throw new UsageError(`${cmd}: --method must be one of ${MERGE_METHODS.join("|")}`);
+      if (values.method !== undefined && values.merge !== true)
+        throw new UsageError(`${cmd}: --method goes with --merge`);
+      const pull = needPos(cmd, positionals, 0, "owner/repo#n");
+      return emit(await mergeGate(reviewDeps, { pull, ...(values.merge === true ? { method } : {}) }));
     }
 
     case "worklog": {

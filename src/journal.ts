@@ -17,7 +17,7 @@ export type Checkpoint = {
 
 export class CheckpointConflict extends Error {}
 
-const appendSynced = async (path: string, line: string): Promise<void> => {
+export const appendSynced = async (path: string, line: string): Promise<void> => {
   const fd = await open(path, "a");
   try {
     await fd.write(`${line}\n`);
