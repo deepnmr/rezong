@@ -94,7 +94,7 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 ## Answering
 
 - Mark each new message of the owner as seen: `rezong react <platform> --to CHAT --message ID`
-  (on Discord add `--thread` when it is in a thread).
+  (on Discord add `--thread` when it is in a thread). Take the mark off with `--remove` when what it asked is done.
 - Answer within a minute, if only to say what happens next.
 - While work goes on, send a short progress message at every milestone and at least every 15 minutes.
 - Otherwise stay quiet: no message without news, and none about messages that were not for you.
@@ -202,7 +202,7 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `can-launch` | exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds |
 | `heavy` | run a command under the heavy slot/load gate |
 | `send` | send or edit a messenger message, or upload a file to Slack; prints SENT <id> |
-| `react` | put the eyes reaction on a message to show it was seen; prints REACTED <id> |
+| `react` | put the eyes reaction on a message to show it was seen, or take it off; prints REACTED or UNREACTED <id> |
 | `thread` | open, rename, close or reopen a job's thread; prints THREAD <action> <id> |
 | `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
 | `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |

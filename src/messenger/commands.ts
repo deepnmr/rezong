@@ -8,9 +8,9 @@ import { parseCommand } from "../args.ts";
 import { fill } from "../config.ts";
 import type { Clock, Http, Runner } from "../types.ts";
 import { UsageError } from "../usage.ts";
-import { Discord } from "./discord.ts";
-import { Slack } from "./slack.ts";
-import { Telegram, telegramTarget } from "./telegram.ts";
+import { Discord, DISCORD_API } from "./discord.ts";
+import { Slack, SLACK_API } from "./slack.ts";
+import { Telegram, TELEGRAM_API, telegramTarget } from "./telegram.ts";
 
 export type MessengerDeps = {
   http: Http;
@@ -42,12 +42,27 @@ const tokenOf = (deps: MessengerDeps, cmd: string, name: string): string => {
   return value;
 };
 
+/** Where a platform's API is: `REZONG_<PLATFORM>_API_URL`, for a proxy or a stand-in server, else the real one. */
+export const apiOf = (deps: MessengerDeps, platform: "SLACK" | "TELEGRAM" | "DISCORD", standard: string): string => {
+  const given = deps.env(`${platform}_API_URL`);
+  if (given === undefined || given === "") return standard;
+  if (!/^https?:\/\//.test(given))
+    throw new UsageError(`REZONG_${platform}_API_URL must begin with http:// or https://, got "${given}"`);
+  return given.replace(/\/+$/, "");
+};
+
 const slackOf = (deps: MessengerDeps, cmd: string): Slack =>
-  new Slack(deps.http, deps.clock, tokenOf(deps, cmd, "SLACK_TOKEN"), deps.env("SLACK_COOKIE"));
+  new Slack(
+    deps.http,
+    deps.clock,
+    tokenOf(deps, cmd, "SLACK_TOKEN"),
+    deps.env("SLACK_COOKIE"),
+    apiOf(deps, "SLACK", SLACK_API),
+  );
 const telegramOf = (deps: MessengerDeps, cmd: string): Telegram =>
-  new Telegram(deps.http, deps.clock, tokenOf(deps, cmd, "TELEGRAM_TOKEN"));
+  new Telegram(deps.http, deps.clock, tokenOf(deps, cmd, "TELEGRAM_TOKEN"), apiOf(deps, "TELEGRAM", TELEGRAM_API));
 const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
-  new Discord(deps.http, deps.clock, tokenOf(deps, cmd, "DISCORD_TOKEN"));
+  new Discord(deps.http, deps.clock, tokenOf(deps, cmd, "DISCORD_TOKEN"), apiOf(deps, "DISCORD", DISCORD_API));
 
 /** `send <platform> --to TARGET --text T [--thread REF] [--edit ID] [--file PATH] [--literal]` */
 export const sendCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
@@ -109,21 +124,27 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
   return 0;
 };
 
-/** `react <platform> --to TARGET --message ID [--thread REF]`: the "seen" mark on a new message. */
+/** `react <platform> --to TARGET --message ID [--thread REF] [--remove]`: the "seen" mark on a new message. */
 export const reactCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
   const platform = required(deps, args[0], "react: <platform>");
   const { values } = parseCommand({
     args: args.slice(1),
-    options: { to: { type: "string" }, message: { type: "string" }, thread: { type: "string" } },
+    options: {
+      to: { type: "string" },
+      message: { type: "string" },
+      thread: { type: "string" },
+      remove: { type: "boolean" },
+    },
     allowPositionals: true,
   });
   const to = required(deps, values.to, "react: --to");
   const message = required(deps, values.message, "react: --message");
-  if (platform === "slack") await slackOf(deps, "react").react(to, message);
-  else if (platform === "telegram") await telegramOf(deps, "react").react(to, numeric("react: --message", message));
-  else if (platform === "discord") await discordOf(deps, "react").react(values.thread || to, message);
+  const act = values.remove === true ? "unreact" : "react";
+  if (platform === "slack") await slackOf(deps, "react")[act](to, message);
+  else if (platform === "telegram") await telegramOf(deps, "react")[act](to, numeric("react: --message", message));
+  else if (platform === "discord") await discordOf(deps, "react")[act](values.thread || to, message);
   else throw new UsageError(`react: unknown platform "${platform}"\n${deps.usage}`);
-  deps.print(`REACTED ${message}`);
+  deps.print(`${values.remove === true ? "UNREACTED" : "REACTED"} ${message}`);
   return 0;
 };
 

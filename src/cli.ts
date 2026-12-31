@@ -15,8 +15,8 @@ import { inboxCommand } from "./inbox.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
-import { reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
-import { inboundLoop, type TgGate } from "./messenger/telegram.ts";
+import { apiOf, reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
+import { inboundLoop, TELEGRAM_API, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
 import { claimPartial, parseProgress } from "./partial.ts";
@@ -108,8 +108,8 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "send or edit a messenger message, or upload a file to Slack; prints SENT <id>",
   },
   react: {
-    usage: "react <slack|telegram|discord> --to TARGET --message ID [--thread REF]",
-    desc: "put the eyes reaction on a message to show it was seen; prints REACTED <id>",
+    usage: "react <slack|telegram|discord> --to TARGET --message ID [--thread REF] [--remove]",
+    desc: "put the eyes reaction on a message to show it was seen, or take it off; prints REACTED or UNREACTED <id>",
   },
   thread: {
     usage: "thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]",
@@ -632,7 +632,7 @@ const main = async (argv: string[]): Promise<number> => {
         gate,
         join(config.stateDir, "telegram-offset"),
         (line) => console.log(line),
-        { once: values.loop !== true },
+        { once: values.loop !== true, api: apiOf(messengerDeps, "TELEGRAM", TELEGRAM_API) },
       );
       return 0;
     }

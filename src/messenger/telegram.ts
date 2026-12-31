@@ -24,12 +24,15 @@ type TgMessage = {
 
 type TgUpdate = { update_id: number; message?: TgMessage; edited_message?: TgMessage };
 
+export const TELEGRAM_API = "https://api.telegram.org";
+
 /** Telegram Bot API client: `sendMessage` / `editMessageText` over an injected Http. */
 export class Telegram {
   constructor(
     private readonly http: Http,
     private readonly clock: Clock,
     private readonly token: string,
+    private readonly api = TELEGRAM_API,
   ) {}
 
   /** Sends (or, with `options.edit`, edits) a message and returns its `message_id`. */
@@ -47,7 +50,15 @@ export class Telegram {
 
   /** Puts the eyes reaction on a message. */
   async react(chatId: string, messageId: number): Promise<void> {
-    const reaction = [{ type: "emoji", emoji: "\u{1F440}" }];
+    await this.setReaction(chatId, messageId, [{ type: "emoji", emoji: "\u{1F440}" }]);
+  }
+
+  /** Takes the eyes off again. */
+  async unreact(chatId: string, messageId: number): Promise<void> {
+    await this.setReaction(chatId, messageId, []);
+  }
+
+  private async setReaction(chatId: string, messageId: number, reaction: object[]): Promise<void> {
     await this.call("setMessageReaction", { chat_id: chatId, message_id: messageId, reaction });
   }
 
@@ -81,13 +92,13 @@ export class Telegram {
     const bytes = await download(
       this.http,
       this.clock,
-      `https://api.telegram.org/file/bot${this.token}/${file.file_path}`,
+      `${this.api}/file/bot${this.token}/${file.file_path}`,
     );
     return { name: `${id}${ending}`, bytes };
   }
 
   private async call<Result>(method: string, payload: object, attempts?: number): Promise<Result> {
-    const url = `https://api.telegram.org/bot${this.token}/${method}`;
+    const url = `${this.api}/bot${this.token}/${method}`;
     const headers = { "content-type": "application/json" };
     const init = { method: "POST", headers, body: JSON.stringify(payload) } as const;
     const body = await request(this.http, this.clock, url, init, attempts);
@@ -212,14 +223,14 @@ export const inboundLoop = async (
   gate: TgGate,
   offsetFile: string,
   print: (line: string) => void,
-  options: { once?: boolean },
+  options: { once?: boolean; api?: string },
 ): Promise<void> => {
   let offset = await readOffset(offsetFile);
   while (true) {
     let updates: TgUpdate[];
     try {
       const offsetParam = offset === undefined ? "" : `&offset=${offset}`;
-      const body = await request(http, clock, `https://api.telegram.org/bot${token}/getUpdates?timeout=50${offsetParam}`, {
+      const body = await request(http, clock, `${options.api ?? TELEGRAM_API}/bot${token}/getUpdates?timeout=50${offsetParam}`, {
         method: "GET",
       });
       const json = JSON.parse(body) as { ok?: boolean; description?: string; result?: TgUpdate[] };

@@ -24,6 +24,18 @@ name: there, begin the thread's status message, its first reply, with the word a
   continue the lane with `rezong reopen <key>` (lanes.md, "Follow-up work"): the first is the thread, the second
   the lane.
 
+## The eyes mean "still on it"
+
+The eyes reaction (`rezong react`) says that you have seen a message and that it is not done. Take it off with
+`rezong react <platform> --to CHAT --message ID --remove` once the answer or the result is in the thread. What is
+left with eyes is what the owner is still waiting for.
+
+## An answer in parts
+
+When a request has several parts, send each part as soon as it is ready, as a message of its own. Do not collect
+them into one long answer, and do not wait between two parts to space them out. Say in the last one that it was
+the last.
+
 ## Finished files go where the owner looks
 
 A finished file (report, picture, build) goes straight into the main channel, with one line saying what it is

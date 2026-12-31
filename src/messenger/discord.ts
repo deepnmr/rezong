@@ -1,7 +1,7 @@
 import type { Clock, Http } from "../types.ts";
 import { MessengerError, request } from "./http.ts";
 
-const API = "https://discord.com/api/v10";
+export const DISCORD_API = "https://discord.com/api/v10";
 
 const PUBLIC_THREAD = 11;
 
@@ -11,12 +11,16 @@ const idOf = (body: string, what: string): string => {
   return id;
 };
 
+const eyesPath = (channelId: string, messageId: string): string =>
+  `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent("\u{1F440}")}/@me`;
+
 /** Discord Bot API client: create / edit channel messages over an injected Http. */
 export class Discord {
   constructor(
     private readonly http: Http,
     private readonly clock: Clock,
     private readonly token: string,
+    private readonly api = DISCORD_API,
   ) {}
 
   /**
@@ -51,7 +55,12 @@ export class Discord {
 
   /** Puts the eyes reaction on a message of a channel or thread. */
   async react(channelId: string, messageId: string): Promise<void> {
-    await this.call("PUT", `/channels/${channelId}/messages/${messageId}/reactions/${encodeURIComponent("\u{1F440}")}/@me`);
+    await this.call("PUT", eyesPath(channelId, messageId));
+  }
+
+  /** Takes the eyes off again. */
+  async unreact(channelId: string, messageId: string): Promise<void> {
+    await this.call("DELETE", eyesPath(channelId, messageId));
   }
 
   /** Shows "typing" for about 10 s; use `whileTyping` to keep it up. One try only. */
@@ -60,7 +69,7 @@ export class Discord {
   }
 
   private call(
-    method: "POST" | "PATCH" | "PUT",
+    method: "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     payload?: object,
     attempts?: number,
@@ -70,6 +79,6 @@ export class Discord {
       headers: { Authorization: `Bot ${this.token}`, "content-type": "application/json" },
       ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
     };
-    return request(this.http, this.clock, `${API}${path}`, init, attempts);
+    return request(this.http, this.clock, `${this.api}${path}`, init, attempts);
   }
 }

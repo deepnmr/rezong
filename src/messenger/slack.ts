@@ -1,7 +1,7 @@
 import type { Clock, Http } from "../types.ts";
 import { MessengerError, request } from "./http.ts";
 
-const API = "https://slack.com/api";
+export const SLACK_API = "https://slack.com/api";
 
 /** Slack Web API client: `chat.postMessage` / `chat.update` over an injected Http. */
 export class Slack {
@@ -10,6 +10,7 @@ export class Slack {
     private readonly clock: Clock,
     private readonly token: string,
     private readonly cookie?: string,
+    private readonly api = SLACK_API,
   ) {}
 
   /** Posts (or, with `options.edit`, updates) a message and returns its `ts`. */
@@ -27,6 +28,11 @@ export class Slack {
   /** Puts the eyes reaction on a message; one that is there already is fine. */
   async react(channel: string, ts: string): Promise<void> {
     await this.call("reactions.add", { channel, timestamp: ts, name: "eyes" }, "already_reacted");
+  }
+
+  /** Takes the eyes off again; a message without them is fine. */
+  async unreact(channel: string, ts: string): Promise<void> {
+    await this.call("reactions.remove", { channel, timestamp: ts, name: "eyes" }, "no_reaction");
   }
 
   /** Uploads a file, posts it to a channel id (not a name) or thread, and returns the file id. */
@@ -58,7 +64,7 @@ export class Slack {
   /** One Web API method; `fine` names an API error that means the wish is already fulfilled. */
   private async call<Answer>(method: string, payload: object | URLSearchParams, fine?: string): Promise<Answer> {
     const form = payload instanceof URLSearchParams;
-    const body = await request(this.http, this.clock, `${API}/${method}`, {
+    const body = await request(this.http, this.clock, `${this.api}/${method}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.token}`,

@@ -135,6 +135,7 @@ from that folder, state included, until `~/.rezong` holds a config file or a sta
 | `REZONG_TELEGRAM_GROUP_ID` | optional: restrict inbound to this chat id |
 | `REZONG_TELEGRAM_TOPIC_ID` | optional: restrict inbound to this forum topic id |
 | `REZONG_DISCORD_TOKEN` | Discord bot token for `send discord` |
+| `REZONG_SLACK_API_URL`, `REZONG_TELEGRAM_API_URL`, `REZONG_DISCORD_API_URL` | optional: another address for the API, such as a proxy or a test server. It receives the token |
 
 ## 5. Connect the messenger
 

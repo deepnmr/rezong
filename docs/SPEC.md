@@ -494,6 +494,9 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
 never over 60 s. Any other non-2xx, or `{ok:false}` (Slack, Telegram), raises `MessengerError` with the
 API error string. Errors never show the bot token of a Telegram address.
 
+`REZONG_SLACK_API_URL`, `REZONG_TELEGRAM_API_URL` and `REZONG_DISCORD_API_URL` replace the addresses below (Telegram's
+without `/bot<token>`), for a proxy or a stand-in server; the tokens go there. Anything but http(s) is refused.
+
 - `slack.ts` (`https://slack.com/api`): `send(channel, text, {thread?, edit?})` via
   `chat.postMessage`/`chat.update` -> message `ts`; token from `REZONG_SLACK_TOKEN`, optional
   `REZONG_SLACK_COOKIE` (user token's `d` cookie) sent as a Cookie header.
@@ -529,9 +532,11 @@ API error string. Errors never show the bot token of a Telegram address.
   should give it. `send slack --to CHANNEL_ID --file PATH [--text T] [--thread REF]` uploads a file
   (`files.getUploadURLExternal`, the bytes to that address without the token,
   `files.completeUploadExternal`) and prints the file id; not with `--edit`, not for an empty file;
-  `react <slack|telegram|discord> --to TARGET --message ID [--thread REF]` puts the eyes reaction on a
+  `react <slack|telegram|discord> --to TARGET --message ID [--thread REF] [--remove]` puts the eyes reaction on a
   message (`reactions.add`, `setMessageReaction`, `PUT .../reactions/<emoji>/@me`; Slack's
-  `already_reacted` counts as done; only Discord needs the thread) and prints `REACTED <id>`;
+  `already_reacted` counts as done; only Discord needs the thread) and prints `REACTED <id>`. With
+  `--remove` it takes the reaction off (`reactions.remove`, an empty list, `DELETE`; Slack's `no_reaction` counts as
+  done) and prints `UNREACTED <id>`;
   `thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]` prints
   `THREAD <action> <id>`; REF is the same as for `send`, and the id printed by `create` is one. Telegram: `createForumTopic`,
   `editForumTopic`, `closeForumTopic`, `reopenForumTopic` (the bot needs the right to manage topics).
@@ -562,7 +567,8 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell o
 `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
-`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `THREAD`, `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`, `PAUSED`,
+`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `UNREACTED`, `THREAD`, `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`,
+`PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,
 `SESSION_SAVED`, `UNREGISTERED`).
 

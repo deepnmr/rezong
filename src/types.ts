@@ -16,7 +16,7 @@ export type Clock = { now(): number; sleep(ms: number): Promise<void> };
 export type Http = (
   url: string,
   init: {
-    method: "GET" | "POST" | "PATCH" | "PUT";
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
     headers?: Record<string, string>;
     body?: string | Uint8Array<ArrayBuffer>;
     /** Asks for the body of a 2xx as `bytes`; `text` is then empty. */

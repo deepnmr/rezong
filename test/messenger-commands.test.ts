@@ -168,6 +168,24 @@ describe("react", () => {
     expect(gone.lines).toEqual([]);
   });
 
+  test("--remove takes the eyes off again; one that is gone already is fine on Slack", async () => {
+    const telegram = setup(() => ({ body: { ok: true, result: true } }));
+    expect(await reactCommand(telegram.deps, ["telegram", "--to", "-100", "--message", "5", "--remove"])).toBe(0);
+    expect(bodyOf(telegram.http)).toEqual({ chat_id: "-100", message_id: 5, reaction: [] });
+    expect(telegram.lines).toEqual(["UNREACTED 5"]);
+
+    const slack = setup(() => ({ body: { ok: false, error: "no_reaction" } }));
+    await reactCommand(slack.deps, ["slack", "--to", "C1", "--message", "1.2", "--remove"]);
+    expect(slack.http.requests[0]?.url).toBe("https://slack.com/api/reactions.remove");
+    expect(bodyOf(slack.http)).toEqual({ channel: "C1", timestamp: "1.2", name: "eyes" });
+
+    const discord = setup(() => ({ status: 204, body: "" }));
+    await reactCommand(discord.deps, ["discord", "--to", "C", "--message", "8", "--remove"]);
+    expect(discord.http.requests).toEqual([
+      { url: "https://discord.com/api/v10/channels/C/messages/8/reactions/%F0%9F%91%80/@me", method: "DELETE" },
+    ]);
+  });
+
   test("needs a message", async () => {
     const { deps, http } = setup(() => ({ body: {} }));
     await expect(reactCommand(deps, ["slack", "--to", "C1"])).rejects.toThrow("--message is required");
@@ -276,5 +294,43 @@ describe("transcribe", () => {
     const { deps, ran } = setup(() => ({ status: 400, body: { ok: false, description: "file is too big" } }));
     await expect(transcribeCommand(deps, ["--telegram", "F"], ["stt", "{file}"])).rejects.toThrow("file is too big");
     expect(ran).toEqual([]);
+  });
+});
+
+describe("API addresses", () => {
+  const redirected = (route: (url: string) => FakeRoute, urls: Record<string, string>) => {
+    const made = setup(route);
+    return { ...made, deps: { ...made.deps, env: (name: string) => urls[name] ?? TOKENS[name] } };
+  };
+
+  test("REZONG_<PLATFORM>_API_URL replaces the address, with or without a slash at the end", async () => {
+    const slack = redirected(() => ({ body: { ok: true, ts: "1.2" } }), { SLACK_API_URL: "http://localhost:9/api/" });
+    await sendCommand(slack.deps, ["slack", "--to", "C1", "--text", "hi"]);
+    expect(slack.http.requests[0]?.url).toBe("http://localhost:9/api/chat.postMessage");
+
+    const discord = redirected(() => ({ body: { id: "5" } }), { DISCORD_API_URL: "http://localhost:9/d" });
+    await sendCommand(discord.deps, ["discord", "--to", "C", "--text", "hi"]);
+    expect(discord.http.requests[0]?.url).toBe("http://localhost:9/d/channels/C/messages");
+  });
+
+  test("Telegram calls and file downloads both follow it", async () => {
+    const { deps, http } = redirected(
+      (url) => (url.endsWith("/getFile") ? { body: { ok: true, result: { file_path: "voice/a.oga" } } } : { body: "x" }),
+      { TELEGRAM_API_URL: "http://localhost:9" },
+    );
+    await expect(transcribeCommand(deps, ["--telegram", "F"], ["stt", "{file}"])).rejects.toThrow("no text");
+    expect(http.requests.map(({ url }) => url)).toEqual([
+      "http://localhost:9/botTG/getFile",
+      "http://localhost:9/file/botTG/voice/a.oga",
+    ]);
+  });
+
+  test("an address that is not http(s) is refused; an empty one counts as not set", async () => {
+    const bad = redirected(() => ({ body: {} }), { SLACK_API_URL: "localhost:9" });
+    await expect(sendCommand(bad.deps, ["slack", "--to", "C1", "--text", "x"])).rejects.toThrow("REZONG_SLACK_API_URL");
+    expect(bad.http.requests).toEqual([]);
+    const empty = redirected(() => ({ body: { ok: true, ts: "1" } }), { SLACK_API_URL: "" });
+    await sendCommand(empty.deps, ["slack", "--to", "C1", "--text", "x"]);
+    expect(empty.http.requests[0]?.url).toBe("https://slack.com/api/chat.postMessage");
   });
 });
