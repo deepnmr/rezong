@@ -268,6 +268,28 @@ test("the footer asks for evidence item by item, against the owner's request", a
   expect(brief).toContain("Signals that hold are not enough");
 });
 
+test("the footer names approved runbooks of the lane's family by path, and none that ran out", async () => {
+  const { deps, briefFile, stateDir, clock } = setup();
+  const path = join(stateDir, "alpha.md");
+  mkdirSync(stateDir, { recursive: true });
+  writeFileSync(path, "THE STEPS");
+  const approval = {
+    at: new Date(START_MS).toISOString(), name: "alpha", family: "alpha", path, by: "lead", from: [],
+    sha256: new Bun.CryptoHasher("sha256").update("THE STEPS").digest("hex"),
+    expiresAt: new Date(START_MS + 1000).toISOString(),
+  };
+  writeFileSync(join(stateDir, "runbooks.jsonl"), `${JSON.stringify(approval)}\n{broken\n`);
+  const briefOf = async (key: string): Promise<string> =>
+    (await launchLane(deps, { ...baseInput(briefFile), key, dryRun: true })).lines[0] as string;
+
+  const brief = await briefOf("alpha-7");
+  expect(brief).toContain(`Approved runbooks for this kind of job: ${path}. `);
+  expect(brief).not.toContain("THE STEPS");
+  expect(await briefOf("beta")).not.toContain("runbook");
+  clock.advance(1000);
+  expect(await briefOf("alpha-7")).not.toContain("runbook");
+});
+
 test("a lead pane given by environment is handed on, so the lane's reports find the lead", async () => {
   const { deps, world, briefFile } = setup();
   await launchLane(deps, { ...baseInput(briefFile), key: "plain" });

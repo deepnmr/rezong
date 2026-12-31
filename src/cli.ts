@@ -32,6 +32,7 @@ import { pauseLane, resumeLane } from "./pause.ts";
 import { Registry } from "./registry.ts";
 import { reportLane } from "./relay.ts";
 import { MERGE_METHODS, mergeGate, reviewReceipt, VERDICTS, type MergeMethod, type ReviewDeps, type Verdict } from "./review-gate.ts";
+import { approveRunbook, listRunbooks } from "./runbooks.ts";
 import { tellLane } from "./tell.ts";
 import { fetchHttp, realClock, spawnRunner } from "./types.ts";
 import { UsageError } from "./usage.ts";
@@ -102,6 +103,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     usage: "distill | distill <key> [--write | --drop]",
     desc: "list closed lanes nobody has learned from yet; with a key, print or write its runbook candidate",
   },
+  runbook: {
+    usage: "runbook list [<key>] | approve --from KEY [--from KEY ...] --file FILE --by NAME [--name N] [--days D]",
+    desc: "approve a runbook the lead wrote from proven lanes, or list the approved ones (of a lane name's family)",
+  },
   sync: {
     usage: "sync [--all] [--write]",
     desc: "print the lane table and registry/herdr drift; --all adds closed lanes, --write records session ids",
@@ -164,6 +169,12 @@ const need = (cmd: string, value: string | undefined, name: string): string => {
 const needPos = (cmd: string, positionals: readonly string[], at: number, name: string): string => {
   const value = positionals[at];
   if (value === undefined) throw new UsageError(`${cmd}: <${name}> is required\n${usageOf(cmd)}`);
+  return value;
+};
+
+const numeric = (cmd: string, name: string, raw: string): number => {
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new UsageError(`${cmd}: --${name} must be numeric, got "${raw}"`);
   return value;
 };
 
@@ -563,6 +574,38 @@ const main = async (argv: string[]): Promise<number> => {
       if (key !== undefined) return emit(await distillLane(flowDeps, key, values));
       if (values.write === true || values.drop === true) needPos(cmd, positionals, 0, "key");
       return emit(await distillList(flowDeps));
+    }
+
+    case "runbook": {
+      const [sub, ...subRest] = rest;
+      if (sub === "list") {
+        const { positionals } = parseCommand({ args: subRest, options: {}, allowPositionals: true });
+        print(await listRunbooks(flowDeps, positionals[0]));
+        return 0;
+      }
+      if (sub !== "approve") throw new UsageError(`runbook: unknown subcommand "${sub ?? ""}"\n${usageOf(cmd)}`);
+      const { values } = parseCommand({
+        args: subRest,
+        options: {
+          from: { type: "string", multiple: true },
+          file: { type: "string" },
+          by: { type: "string" },
+          name: { type: "string" },
+          days: { type: "string" },
+        },
+      });
+      const from = values.from?.filter(Boolean) ?? [];
+      need(cmd, from[0], "from");
+      const callerPane = process.env["HERDR_PANE_ID"];
+      const result = await approveRunbook(flowDeps, {
+        from,
+        file: need(cmd, values.file, "file"),
+        by: need(cmd, values.by, "by"),
+        ...(values.name !== undefined ? { name: values.name } : {}),
+        ...(values.days !== undefined ? { days: numeric(cmd, "days", values.days) } : {}),
+        ...(callerPane !== undefined ? { callerPane } : {}),
+      });
+      return emit(result);
     }
 
     case "sync": {

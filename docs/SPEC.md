@@ -35,6 +35,7 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | ignorePanes | `[]` | pane ids sweeps never touch |
 | leadPane | `""` | the lead's own pane id; lanes are told to report here |
 | defaultCwd | home | where lanes start when `--cwd` is not given |
+| runbooksDir | `""` | folder of the approved runbooks ("" = `<stateDir>/runbooks`) |
 | agentCommand | `["nmr","--model","{model}","{prompt}"]` | argv template; `{model}` and `{prompt}` are replaced as whole arguments |
 | reopenCommand | `["nmr","--session","{session}","{prompt}"]` | argv template of `reopen`; also takes `{model}`. Flags added to `agentCommand` belong here too |
 | defaultModel | `"anthropic/claude-fable-5"` | used when `launch --model` is absent |
@@ -52,7 +53,7 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | inbound | no owners | per platform (`telegram`, `slack`, `discord`) `{owners: [...], channels: [...]}`: whose messages `inbound` prints, and from where |
 | hooks | `{}` | `threadReply`, `threadDone`, `transcribe`: argv templates: `{thread}`, `{text}`, `{key}` in the first two, `{file}` in `transcribe` |
 
-`~` and `~/` expand to the home directory in `stateDir`, `defaultCwd`, `sessionsDir`.
+`~` and `~/` expand to the home directory in `stateDir`, `defaultCwd`, `sessionsDir`, `runbooksDir`.
 A malformed config file is a hard error (`ConfigError`), a missing one uses the defaults.
 Values of the wrong type fall back to the default for that key.
 
@@ -249,7 +250,8 @@ pull request); nothing is cached, and a check that throws is a failed check.
    (check the signals yourself first, write the evidence item by item against the owner's request and name what is
    missing or different, rest
    `closeAfterMin` minutes after it, fix and claim again after an objection or a failed check, unpushed work is
-   turned back, a git worktree carries the lane's name), and that the lead pane is `leadPane`. The footer names the
+   turned back, a git worktree carries the lane's name), the paths of the approved runbooks for its kind of job
+   ("Runbooks"; nothing when there are none), and that the lead pane is `leadPane`. The footer names the
    absolute CLI (`bun <abs cli.ts>`), and the env already carries `REZONG_CONFIG`/`REZONG_STATE_DIR`.
    The lane's `cwd` is `--cwd` (or `defaultCwd`) made absolute, with `~` and links resolved: numaru names the
    session folder after that path.
@@ -478,6 +480,35 @@ the lead reads a candidate, writes the runbook in its own words and approves it 
   and prints `CANDIDATE <key> kind=<verdict> <path>`. `distill <key> --drop` settles the closing
   (`DISTILL_DROPPED <key>`). Refusals are `DISTILL_REFUSED <key> <reason>`, exit 1.
 
+## Runbooks (`src/runbooks.ts`)
+
+A runbook is a short text, written by the lead from one or more closed lanes of a family, that later lanes of that
+family are pointed to.
+
+`runbook approve --from KEY [--from KEY ...] --file FILE --by NAME [--name N] [--days D]` copies FILE unchanged to
+`<runbooksDir>/<name>.md` (name: the family) and appends
+`{at, name, family, path, sha256, by, from: [{key, closedAt}], expiresAt}` to `<stateDir>/runbooks.jsonl`. It prints
+`RUNBOOK_APPROVED <name> family=<family> expires=<time> <path>` and settles the lanes on the distill queue. The last
+line of a name counts, so approving again replaces it. Refused with one `RUNBOOK_REFUSED <reason>` line per reason
+(exit 1, nothing written):
+
+- a lane that is unknown or whose verdict ("Distill", judged anew at this moment) is not `procedure`; lanes of
+  different families; a name another family has;
+- a text that is empty, longer than 60 lines, holds a line the line filter would drop, or still holds the raw
+  material: a `<!-- rezong ` mark, a sentence of 20 characters or more the lanes said (in any letter case, with or without a
+  list mark), or a `$ ...` command line as in the excerpt. Compared are the lanes' whole sessions and their written candidates;
+- `--days` outside 1 to 180 (default 60);
+- a lane as the approver: `--by` is the key of any lane, or the call comes from the pane (`HERDR_PANE_ID`) of a lane
+  the runbook rests on or of any open lane (`leadPane` excepted). Both can be faked, so this stops mistakes, not intent.
+
+`runbook list [<key>]` prints `RUNBOOK <name> family=<family> state=<state> expires=<time> by=<JSON string> from=<keys> <path>`
+for every approved runbook, with `state` one of `ok`, `expired`, `changed` (its sha256 is not the approved one),
+`missing`. With a lane name it first prints `FAMILY <key> -> <family>` and then only that family's.
+
+`launch` and `reopen` name the paths, never the text, of at most two runbooks of the lane's family in the footer: those
+in state `ok`, the last approved first. A ledger that cannot be read only means none. There is no check of tool versions; a runbook goes
+out of date by its expiry.
+
 ## Pause (`src/pause.ts`)
 
 `pause <key> [--note]` / `resume <key>`: deliver `/goal pause` (resp. `/goal resume`) via
@@ -661,7 +692,7 @@ still works as `--thread` beside `--to`.
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
-`DISTILL`, `DISTILL_*`, `CANDIDATE`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
+`DISTILL`, `DISTILL_*`, `CANDIDATE`, `RUNBOOK`, `RUNBOOK_*`, `FAMILY`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,

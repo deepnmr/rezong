@@ -38,12 +38,14 @@ test("file values win, unknown keys are ignored, wrong types fall back, ~ expand
       nudgeAfterMin: "soon",
       guard: { panesMax: 5, memFreeMinPct: "lots" },
       heavySlots: 1,
+      runbooksDir: "~/books",
       someFutureKey: { nested: true },
       hooks: { threadReply: ["notify", "{thread}", "{text}"], transcribe: "not-a-template" },
     }),
   );
   const c = await loadConfig(path, "/home/ana");
   expect(c.stateDir).toBe("/home/ana/custom/state");
+  expect(c.runbooksDir).toBe("/home/ana/books");
   expect(c.laneWorkspace).toBe("w6");
   expect(c.nudgeAfterMin).toBe(15);
   expect(c.guard.panesMax).toBe(5);

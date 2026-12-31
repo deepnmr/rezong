@@ -229,6 +229,16 @@ test("distill: an empty queue prints nothing, --write needs a key, an unknown la
   expect(unknown.err).toContain("ERROR DISTILL_REFUSED nope unknown lane");
 });
 
+test("runbook: list shows the family, approve says what is missing and refuses on stderr", async () => {
+  expect((await run("runbook", "list", "blog-2026-12-31")).out).toBe("FAMILY blog-2026-12-31 -> blog\n");
+  expect((await run("runbook", "approve", "--file", "x.md", "--by", "me")).err).toContain("ERROR runbook: --from is required");
+  const refused = await run("runbook", "approve", "--from", "a-1", "--file", "x.md", "--by", "me", "--days", "500");
+  expect(refused.code).toBe(1);
+  expect(refused.err).toContain("ERROR RUNBOOK_REFUSED unknown lane a-1");
+  expect(refused.err).toContain("ERROR RUNBOOK_REFUSED --days must be 1 to 180");
+  expect((await run("runbook", "burn")).err).toContain('ERROR runbook: unknown subcommand "burn"');
+});
+
 test("an unknown command exits 1 with usage on stderr", async () => {
   const { err, code } = await run("frobnicate");
   expect(code).toBe(1);

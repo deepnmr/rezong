@@ -84,6 +84,7 @@ const SETTINGS = {
   stateDir: folder(".rezong", "state"),
   sessionsDir: folder(".numaru", "agent", "sessions"),
   defaultCwd: folder(),
+  runbooksDir: text(""),
   // herdr
   leadPane: text(""),
   laneWorkspace: text(""),
@@ -166,7 +167,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
   if (path === oldConfigPath(home) && typeof raw["stateDir"] !== "string") config.stateDir = join(home, ".dori", "state");
   config.stateDir = envVar("STATE_DIR") ?? config.stateDir;
   config.leadPane = envVar("LEAD_PANE") ?? config.leadPane;
-  for (const name of ["stateDir", "sessionsDir", "defaultCwd"] as const) config[name] = underHome(config[name], home);
+  for (const name of ["stateDir", "sessionsDir", "defaultCwd", "runbooksDir"] as const) config[name] = underHome(config[name], home);
   return config;
 };
 

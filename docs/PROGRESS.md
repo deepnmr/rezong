@@ -19,7 +19,12 @@
 - 포함: launch/adopt/reopen/tell/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
   freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord, 파일은 slack),
   reply, thread-done, react, thread(telegram/discord), inbound(telegram/slack/discord), transcribe 훅.
-- 미포함(로드맵): lessons, memory 노트, verify-pr, slack·discord presence(온라인 표시 유지), supervision 예산,
+- 닫힌 레인에서 배우기(distill, runbook): 2026-12-31 초안. 승인 때의 도구 판이 지금과 벌어졌는지는 보지 않는다(R32-27). 레종은
+  날짜식 판을 써서 "몇 판 벌어짐"을 셀 수 없으므로, 만료일(기본 60일, 최대 180일)이 그 일을 대신한다. 도구가 크게 바뀌어
+  그 전에 틀리게 된 runbook 은 고쳐서 다시 승인하거나 파일을 치우면 레인에 더 알려지지 않는다.
+- lane-review(R32-19)는 아직 없다. distill 은 그 기록(`<key>.reviews.jsonl`)이 있어야 `procedure` 를 내므로, 만들기 전에는
+  모든 레인이 `pitfalls` 까지만 가고 `runbook approve` 는 거부된다.
+- 미포함(로드맵): lane-review, memory 노트, verify-pr, slack·discord presence(온라인 표시 유지), supervision 예산,
   리드 하니스(up/duty/backlog/merge 게이트), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
 - 전달 경로 단순화: 텍스트 전달은 `herdr agent prompt --wait` 한 가지(화면 diff 재전송 없음).
 

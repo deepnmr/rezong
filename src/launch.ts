@@ -9,6 +9,7 @@ import { configPath, envVar, fill, underHome, type RezongConfig } from "./config
 import type { Herdr } from "./herdr.ts";
 import { reportPath, reportShape } from "./lane-report.ts";
 import { Registry, REOPENED_NOTE, validKey, withStatus, type Lane } from "./registry.ts";
+import { runbooksFor } from "./runbooks.ts";
 import { parseDone } from "./signals.ts";
 import { laneSession, takenSessions } from "./live-session.ts";
 import { withNewWork } from "./partial.ts";
@@ -35,7 +36,7 @@ export const FOOTER_END = "<!-- rezong footer end -->";
 /** The owner's brief verbatim, a blank line, then the rezong footer block. */
 export const assembleBrief = (
   deps: LaunchDeps,
-  input: { key: string; briefText: string; done: string; thread?: string },
+  input: { key: string; briefText: string; done: string; thread?: string; runbooks?: readonly string[] },
 ): string => {
   const cli = `bun ${deps.cliPath}`;
   const lines: string[] = [
@@ -55,10 +56,19 @@ export const assembleBrief = (
     `After a full claim rest for ${deps.config.closeAfterMin} minutes and start nothing new: the lane is closed after that. An objection or a failed check arrives here as a message; fix what it names and claim again, which starts the ${deps.config.closeAfterMin} minutes anew.`,
     `Work that is not pushed is turned back: tracked files with changes, or commits no remote has. If you make a git worktree, name it ${input.key} or ${input.key}-<word> (its folder or its branch): it is checked before closing and removed after.`,
   ];
+  if (input.runbooks !== undefined && input.runbooks.length > 0)
+    lines.push(
+      "",
+      `Approved runbooks for this kind of job: ${input.runbooks.join(" and ")}. Read them first; where one differs from the brief, the brief counts.`,
+    );
   if (deps.config.leadPane !== "") lines.push("", `The lead pane is ${deps.config.leadPane}.`);
   lines.push(FOOTER_END);
   return `${input.briefText}\n\n${lines.join("\n")}\n`;
 };
+
+/** A help, no condition: a ledger that cannot be read must not keep a lane from starting. */
+const shownRunbooks = (deps: LaunchDeps, key: string): Promise<string[]> =>
+  runbooksFor(deps.config, key, deps.clock.now()).catch(() => []);
 
 type LaunchInput = {
   key: string;
@@ -164,6 +174,7 @@ export const launchLane = async (
     key: input.key,
     briefText: checked.briefText,
     done: input.done,
+    runbooks: await shownRunbooks(deps, input.key),
     ...(input.thread !== undefined ? { thread: input.thread } : {}),
   });
   const lanesDir = join(config.stateDir, "lanes");
@@ -317,6 +328,7 @@ export const reopenLane = async (
     key,
     briefText: `${input.text ?? STOPPED_TEXT}\n\nThe brief you began with: ${lane.brief}`,
     done,
+    runbooks: await shownRunbooks(deps, key),
     ...(lane.thread !== undefined ? { thread: lane.thread } : {}),
   });
   const textPath = resolve(join(config.stateDir, "lanes", `${key}.reopen.md`));

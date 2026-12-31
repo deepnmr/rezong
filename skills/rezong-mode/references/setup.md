@@ -72,7 +72,7 @@ defaults (JSON has no comments, so the explanation follows below):
 Key by key (defaults in parentheses):
 
 - `stateDir` (`~/.rezong/state`): where the lane registry, journals and the worklog live.
-  `~` expands here, in `defaultCwd` and in `sessionsDir`.
+  `~` expands here, in `defaultCwd`, in `sessionsDir` and in `runbooksDir`.
 - `laneWorkspace` (`""`): herdr workspace id new lane tabs are created in; `""` leaves
   placement to herdr. Fill with your real workspace id.
 - `workspaces` (`[]`): restrict sweeps (`sync`, `freshness`, `dead-panes`) to these
@@ -82,6 +82,7 @@ Key by key (defaults in parentheses):
 - `leadPane` (`""`): the lead's own pane id; lanes are told to report here. Set it - find
   it with `herdr pane list` from inside the lead.
 - `defaultCwd` (home): where lanes start when `launch --cwd` is not given.
+- `runbooksDir` (`""`): where approved runbooks are kept; `""` means `runbooks` below `stateDir`.
 - `agentCommand` (`["nmr","--model","{model}","{prompt}"]`): argv template for the lane
   agent; `{model}` and `{prompt}` are replaced as whole arguments, never shell-split.
 - `reopenCommand` (`["nmr","--session","{session}","{prompt}"]`): the same for `reopen`, which

@@ -38,7 +38,7 @@ block tells the lane: its key and thread, the done signals, how to report
 (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
 (`rezong claim-done <key> --evidence ...`), how a claim is settled (check the signals
 first, write the evidence item by item, rest until the close, claim again after an objection,
-push everything, name a git worktree after the lane), and that the lead pane is `leadPane`. The
+push everything, name a git worktree after the lane), which approved runbooks to read, and that the lead pane is `leadPane`. The
 footer names the absolute CLI (`bun <abs cli.ts>`), and the lane's env already carries
 `REZONG_CONFIG`/`REZONG_STATE_DIR`. The prompt sent to the agent is:
 `<launchKeywords>. You are the <key> lane. Your job is written in
@@ -191,6 +191,23 @@ To keep a job from being continued by itself, write `Do not retry.` into its bri
    After `MERGE_UNVERIFIED` (exit 3) look at the pull request, it may be in a merge queue; do not merge again.
 
 A new commit needs a new review. A repository without any checks never passes: that merge is the owner's to decide.
+
+## Runbooks
+
+1. `rezong distill` lists closed lanes with their verdict: `procedure` (proven: reported done, nothing undone, reviewed
+   PASS throughout by someone else), `pitfalls` (only what went wrong is worth keeping) or `none` (no report). Nothing writes
+   those reviews yet, so for now no lane gets further than `pitfalls`.
+2. `rezong distill <key> --write` writes the candidate and prints its path. For `pitfalls`, put what matters into
+   the next brief; no runbook can be approved from it. Then `rezong distill <key> --drop`.
+3. For a `procedure`, write a new file in your own words: when it applies, the steps, how to check each, the pitfalls.
+   60 lines at most. No sentence of the excerpt may stay, no secrets, no addresses or numbers of people.
+4. `rezong runbook approve --from <key> [--from <key> ...] --file FILE --by <your name>`. It lasts 60 days, `--days` up to 180.
+   `RUNBOOK_REFUSED <reason>` says what to change. Only the lead approves, never a lane.
+
+`launch` and `reopen` then name at most two valid runbooks of the family in the footer. `rezong runbook list [<key>]`
+shows them with their state; `changed` means the file was edited after the approval: approve it again.
+Name lanes of one kind alike, with only a number or date at the end. `DISTILL_QUEUE_FAIL` after a close means the lane
+is not on the list; the close itself stands, and `rezong distill <key>` works all the same.
 
 ## Pause and resume
 
