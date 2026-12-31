@@ -275,6 +275,30 @@ test("blank texts are refused and change nothing", async () => {
   expect(existsSync(join(dir, "state", "lanes", "k1.reports.jsonl"))).toBe(false);
 });
 
+test("a second loop of a command is refused while the first one runs, and only then", async () => {
+  env["PATH"] = join(dir, "no-programs");
+  const start = () => Bun.spawn([process.execPath, CLI, "dead-panes", "--loop", "5"], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
+  const first = start();
+  const reader = first.stdout.getReader();
+  try {
+    expect(new TextDecoder().decode((await reader.read()).value)).toStartWith("TICK_FAIL dead-panes");
+    const second = await run("dead-panes", "--loop", "5");
+    expect(second.code).toBe(1);
+    expect(second.err).toBe(`ERROR LOOP_REFUSED dead-panes is already running on ${join(dir, "state")}\n`);
+    expect((await run("dead-panes")).err).not.toContain("LOOP_REFUSED");
+  } finally {
+    first.kill("SIGKILL");
+    await first.exited;
+  }
+  const next = start();
+  try {
+    expect(new TextDecoder().decode((await next.stdout.getReader().read()).value)).toStartWith("TICK_FAIL dead-panes");
+  } finally {
+    next.kill("SIGKILL");
+    await next.exited;
+  }
+});
+
 test("an unknown command exits 1 with usage on stderr", async () => {
   const { err, code } = await run("frobnicate");
   expect(code).toBe(1);

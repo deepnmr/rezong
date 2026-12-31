@@ -11,7 +11,7 @@
   "launchKeywords": "ulw set goal and work",
   "startupWaitSeconds": 180,
   "sessionsDir": "~/.numaru/agent/sessions",
-  "nudgeAfterMin": 15,
+  "nudgeAfterMin": 10,
   "postAfterMin": 20,
   "closeAfterMin": 5,
   "continueMax": 2,

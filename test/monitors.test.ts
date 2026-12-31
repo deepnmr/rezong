@@ -4,6 +4,7 @@ import { Herdr } from "../src/herdr.ts";
 import { Journal } from "../src/journal.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, type HostSample, type MonitorDeps, type PaneSighting } from "../src/monitors.ts";
 import { Registry, type Lane } from "../src/registry.ts";
+import { tellLane } from "../src/tell.ts";
 import type { RezongConfig } from "../src/config.ts";
 import { fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
 
@@ -82,7 +83,7 @@ describe("freshness", () => {
     expect(await freshnessTick(deps)).toEqual([]);
   });
 
-  test("one silence gets one nudge; a sign of life starts the next silence", async () => {
+  test("one silence gets two nudges; a sign of life starts the next silence", async () => {
     const { deps, world, clock } = makeDeps(newWorld());
     addPane(world, "w:p1", "idle");
     await deps.registry.write(makeLane());
@@ -94,22 +95,22 @@ describe("freshness", () => {
       }
       return world.prompts.length - before;
     };
-    expect(await sweep(120)).toBe(1);
+    expect(await sweep(120)).toBe(2);
 
     await deps.journal.report("alpha", "milestone", "back", clock.now());
-    expect(await sweep(120)).toBe(1);
+    expect(await sweep(120)).toBe(2);
 
     const pane = world.panes[0];
     if (pane) pane.agent_status = "working";
     expect(await sweep(30)).toBe(0);
     if (pane) pane.agent_status = "idle";
-    expect(await sweep(120)).toBe(1);
+    expect(await sweep(120)).toBe(2);
   });
 
   test("a lane sent back by a failed done check is nudged again when it stays quiet", async () => {
     const { deps, world, clock } = makeDeps(newWorld());
     addPane(world, "w:p1", "idle");
-    await deps.registry.write(makeLane({ lastNudgeAt: T0 + 16 * MIN }));
+    await deps.registry.write(makeLane({ lastNudgeAt: T0 + 16 * MIN, nudges: 2 }));
     clock.advance(60 * MIN);
     expect((await freshnessTick(deps)).filter((line) => line.startsWith("NUDGED"))).toEqual([]);
 
@@ -117,7 +118,7 @@ describe("freshness", () => {
     await deps.registry.write(
       makeLane({ lastNudgeAt: T0 + 16 * MIN, status: "not-done", history: [{ at, status: "not-done" }] }),
     );
-    clock.advance(10 * MIN);
+    clock.advance(9 * MIN);
     expect(await freshnessTick(deps)).not.toContain("NUDGED alpha delivery=delivered");
     clock.advance(6 * MIN);
     expect(await freshnessTick(deps)).toContain("NUDGED alpha delivery=delivered");
@@ -125,7 +126,7 @@ describe("freshness", () => {
 
   test("a lane that cannot be prompted does not stop the lanes after it", async () => {
     const { deps, world, clock } = makeDeps(newWorld());
-    addPane(world, "w:p1", "blocked");
+    addPane(world, "w:p1", "idle");
     addPane(world, "w:p2", "idle");
     world.notReady.push("w:p1");
     await deps.registry.write(makeLane());
@@ -135,6 +136,89 @@ describe("freshness", () => {
     expect(lines[0]).toStartWith("PROMPT_FAIL w:p1 ");
     expect(lines[1]).toBe("NUDGED beta delivery=delivered");
     expect((await deps.registry.read("alpha"))?.lastNudgeAt).toBeUndefined();
+  });
+
+  /** Ticks every 5 minutes; the lines with the minute they came at. */
+  const follow = async ({ deps, clock }: Pick<ReturnType<typeof makeDeps>, "deps" | "clock">, minutes: number): Promise<string[]> => {
+    const lines: string[] = [];
+    for (let minute = 5; minute <= minutes; minute += 5) {
+      clock.advance(5 * MIN);
+      lines.push(...(await freshnessTick(deps)).filter((line) => !line.startsWith("NO-REPORT")).map((line) => `${minute} ${line}`));
+    }
+    return lines;
+  };
+
+  test("a lane that answers no nudge is given to the lead after 40 minutes, once", async () => {
+    const made = makeDeps(newWorld());
+    addPane(made.world, "w:p1", "idle");
+    await made.deps.registry.write(makeLane());
+    expect(await follow(made, 300)).toEqual([
+      "10 NUDGED alpha delivery=delivered",
+      "20 NUDGED alpha delivery=delivered",
+      "40 SILENT alpha pane=w:p1 quiet=40m nudges=2",
+    ]);
+    await made.deps.journal.report("alpha", "milestone", "back", made.clock.now());
+    expect(await follow(made, 60)).toHaveLength(3);
+  });
+
+  test("a sweep that begins late nudges twice, 10 minutes apart, before it calls a lane silent", async () => {
+    const made = makeDeps(newWorld());
+    addPane(made.world, "w:p1", "idle");
+    await made.deps.registry.write(makeLane());
+    made.clock.advance(120 * MIN);
+    expect((await follow(made, 60)).map((line) => line.split(" ").slice(0, 2).join(" "))).toEqual(["5 NUDGED", "15 NUDGED", "25 SILENT"]);
+  });
+
+  test("a lane no nudge can reach is given to the lead too, and then left alone", async () => {
+    const made = makeDeps(newWorld());
+    addPane(made.world, "w:p1", "idle");
+    made.world.notReady.push("w:p1");
+    await made.deps.registry.write(makeLane());
+    const lines = await follow(made, 120);
+    expect(lines.at(-1)).toBe("40 SILENT alpha pane=w:p1 quiet=40m nudges=0");
+    expect(lines.filter((line) => line.includes("PROMPT_FAIL"))).toHaveLength(7);
+  });
+
+  test("a lane at a question or permission prompt is told of once after 10 minutes and gets no text", async () => {
+    const made = makeDeps(newWorld());
+    addPane(made.world, "w:p1", "blocked");
+    await made.deps.registry.write(makeLane());
+    expect(await follow(made, 120)).toEqual(["15 STUCK alpha pane=w:p1 blocked=10m"]);
+    expect(made.world.prompts).toEqual([]);
+    expect(made.world.typed).toEqual([]);
+
+    const pane = made.world.panes[0];
+    if (pane) pane.agent_status = "working";
+    expect(await follow(made, 5)).toEqual([]);
+    expect((await made.deps.registry.read("alpha"))?.blocked).toBeUndefined();
+    if (pane) pane.agent_status = "blocked";
+    expect(await follow(made, 30)).toEqual(["15 STUCK alpha pane=w:p1 blocked=10m"]);
+  });
+
+  test("a lane that waits for the lead is not nudged until the lead has answered", async () => {
+    for (const kind of ["question", "blocker", "halted", "done"] as const) {
+      const made = makeDeps(newWorld());
+      addPane(made.world, "w:p1", "working");
+      await made.deps.registry.write(makeLane());
+      await made.deps.journal.report("alpha", kind, "A or B?", T0 + MIN);
+      await follow(made, 5);
+      const pane = made.world.panes[0];
+      if (pane) pane.agent_status = "idle";
+      expect(await follow(made, 120)).toEqual([]);
+
+      expect((await tellLane(made.deps, "alpha", "A")).code).toBe(0);
+      expect((await follow(made, 45)).map((line) => line.split(" ")[1])).toEqual(["NUDGED", "NUDGED", "SILENT"]);
+    }
+  });
+
+  test("a milestone or partial report does not spare a quiet lane the nudge", async () => {
+    for (const kind of ["milestone", "partial"] as const) {
+      const made = makeDeps(newWorld());
+      addPane(made.world, "w:p1", "idle");
+      await made.deps.registry.write(makeLane());
+      await made.deps.journal.report("alpha", kind, "half", T0);
+      expect((await follow(made, 10)).length).toBe(1);
+    }
   });
 
   test("a nudge nobody confirmed says so, and counts as sent", async () => {

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
-import { runTicks } from "../src/loop.ts";
+import { onlyLoop, runTicks } from "../src/loop.ts";
 import type { Clock } from "../src/types.ts";
+import { withState } from "./fakes.ts";
 
 /** A clock that ends the endless loop after some sleeps. */
 const clockFor = (ticks: number): Clock & { slept: number[] } => {
@@ -15,6 +16,18 @@ const clockFor = (ticks: number): Clock & { slept: number[] } => {
     },
   };
 };
+
+test("one loop of a name runs per state folder; other names and folders are free", () => {
+  const { config, done } = withState();
+  try {
+    onlyLoop(config.stateDir, "watch");
+    expect(() => onlyLoop(config.stateDir, "watch")).toThrow(`LOOP_REFUSED watch is already running on ${config.stateDir}`);
+    onlyLoop(config.stateDir, "inbound-slack");
+    onlyLoop(`${config.stateDir}-2`, "watch");
+  } finally {
+    done();
+  }
+});
 
 test("a failing tick is one warning line, and the loop goes on", async () => {
   const clock = clockFor(6);

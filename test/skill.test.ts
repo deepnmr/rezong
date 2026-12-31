@@ -29,7 +29,7 @@ describe("the monitors the lead starts", () => {
         "HOOK_FAIL a threadDone exit 1", "HOOK_NOTE a threadDone MARK_FAIL telegram:-1/7 e", "LANE_CHECK_FAIL a e", "LANE_UNREADABLE a e", "TORN_LINE /s/a.jsonl:2", "TICK_FAIL watch e", "WORKTREE_KEPT a /w -> e"],
       silent: ["SIGNAL OK cmd true -> exit 0", "CLOSED a {}", "INBOX_SENT w:p0 reports=2 delivery=delivered"],
     },
-    freshness: { wakes: ["LOST a", "NO-REPORT a", "PROMPT_FAIL w:p1 e", "POST_FAIL a e", "NUDGED a", "PAUSED_BUT_WORKING a pane=w:p1", "TICK_FAIL freshness e"], silent: [] },
+    freshness: { wakes: ["LOST a", "NO-REPORT a", "PROMPT_FAIL w:p1 e", "POST_FAIL a e", "NUDGED a", "STUCK a pane=w:p1 blocked=10m", "SILENT a pane=w:p1 quiet=40m nudges=2", "TORN_LINE /s/a.jsonl:2", "PAUSED_BUT_WORKING a pane=w:p1", "TICK_FAIL freshness e"], silent: [] },
     "dead-panes": { wakes: ["DEAD_PANE w:p1", "UNKNOWN_PANE w:p1", "TICK_FAIL dead-panes e"], silent: [] },
     guard: { wakes: ["HOST_GUARD ALERT load1 200>150", "HOST_GUARD CLEAR", "TICK_FAIL guard e"], silent: ["COMPUTE_BUSY", "COMPUTE_READY"] },
     inbound: {

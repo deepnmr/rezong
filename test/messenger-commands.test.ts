@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  fetchCommand,
   reactCommand,
   replyCommand,
   sendCommand,
@@ -454,6 +455,29 @@ describe("transcribe", () => {
     const { deps, ran } = setup(() => ({ status: 400, body: { ok: false, description: "file is too big" } }));
     await expect(transcribeCommand(deps, ["--telegram", "F"], ["stt", "{file}"])).rejects.toThrow("file is too big");
     expect(ran).toEqual([]);
+  });
+});
+
+describe("fetch", () => {
+  test("saves the file for the owner only and prints where", async () => {
+    const { deps, http, lines } = setup((url) =>
+      url.endsWith("/getFile")
+        ? { body: { ok: true, result: { file_unique_id: "AQ/x", file_path: "photos/file_3.jpg" } } }
+        : { body: "JPEG-bytes" },
+    );
+    expect(await fetchCommand(deps, ["--telegram", "BIG"])).toBe(0);
+    expect(bodyOf(http)).toEqual({ file_id: "BIG" });
+    const saved = join(dir, "files", "AQ_x.jpg");
+    expect(lines).toEqual([`FETCHED ${saved}`]);
+    expect(readFileSync(saved, "utf8")).toBe("JPEG-bytes");
+    expect(statSync(saved).mode & 0o777).toBe(0o600);
+  });
+
+  test("needs an id and passes on what Telegram says", async () => {
+    const { deps, lines } = setup(() => ({ status: 400, body: { ok: false, description: "file is too big" } }));
+    await expect(fetchCommand(deps, [])).rejects.toThrow("fetch: --telegram is required");
+    await expect(fetchCommand(deps, ["--telegram", "F"])).rejects.toThrow("file is too big");
+    expect(lines).toEqual([]);
   });
 });
 

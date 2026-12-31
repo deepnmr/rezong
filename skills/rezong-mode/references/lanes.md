@@ -235,10 +235,15 @@ repository or the owner's earlier words settle: `rezong tell <key> --text "..."`
 decide (money, taste, access, something that cannot be undone) goes to the job's thread at once, with the
 choices numbered and your recommendation. Pass the answer on with `tell`.
 
-**The pane is `blocked`** (`rezong sync`, column `agent_status`). The agent shows a question or a permission
+**The pane is `blocked`** (`STUCK <key> pane=<pane> blocked=<n>m`, said once; `rezong sync`, column `agent_status`). The agent shows a question or a permission
 prompt and `tell` does not reach it, on purpose: the text would count as the answer. Read it with
 `herdr pane read <pane>`. If the brief covers it, answer in the pane (`herdr pane send-keys <pane> ...`),
 once, and read the screen again. If it does not, it is the owner's decision.
+
+**It does not answer** (`SILENT <key> pane=<pane> quiet=<n>m nudges=<n>`, said once). `freshness` has reminded it twice and
+stops now. Read the pane and the lane's checkpoints: `tell` it what to do next, `reopen` it when its agent has ended, or
+close it. A lane whose last report was a `question`, `blocker`, `halted` or `done` is not reminded at all until you
+`tell` it something: it waits for you, and no line repeats that.
 
 **It reports a bug in something else** (a tool, another repository, rezong). Reproduce it before you agree
 or pass it on: run the command, see the failure. Then say what you saw. If it does not reproduce, tell the

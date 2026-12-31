@@ -81,6 +81,9 @@ type Msg = {
   voice?: { file_id: string };
   audio?: { file_id: string };
   location?: object;
+  photo?: { file_id: string }[];
+  document?: { file_id: string };
+  video?: { file_id: string };
 };
 type Update = { update_id: number; message?: Msg; edited_message?: Msg };
 
@@ -306,6 +309,27 @@ describe("inboundLoop", () => {
       'INBOUND telegram mid=1 thread=telegram:9 voice=V1 | "<media>"',
       'INBOUND_REPLY telegram mid=2 reply=1 from=77 voice=V1 | "<media>"',
       'INBOUND telegram mid=2 thread=telegram:9 reply=1 voice=A2 | "<media>"',
+    ]);
+  });
+
+  test("photos, documents and videos carry the file id for fetch, on the original of a reply too", async () => {
+    const from = { id: 77 };
+    const chat = { id: 9 };
+    const photo = { message_id: 1, from, chat, caption: "look", photo: [{ file_id: "SMALL" }, { file_id: "BIG" }] };
+    const { lines } = await runOnce(
+      [
+        { update_id: 1, message: photo },
+        { update_id: 2, message: { message_id: 2, from, chat, document: { file_id: "DOC" } } },
+        { update_id: 3, message: { message_id: 3, from, chat, video: { file_id: "VID" }, reply_to_message: photo } },
+      ],
+      gate,
+      file("files"),
+    );
+    expect(lines).toEqual([
+      'INBOUND telegram mid=1 thread=telegram:9 file=BIG | "look"',
+      'INBOUND telegram mid=2 thread=telegram:9 file=DOC | "<media>"',
+      'INBOUND_REPLY telegram mid=3 reply=1 from=77 file=BIG | "look"',
+      'INBOUND telegram mid=3 thread=telegram:9 reply=1 file=VID | "<media>"',
     ]);
   });
 

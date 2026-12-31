@@ -67,6 +67,14 @@ export type Lane = {
   objection?: { at: string; reason: string };
   lastActivityAt: number; // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number;
+  /** Nudges since the last sign of life before `lastNudgeAt`. */
+  nudges?: number;
+  /** When `freshness` told the lead that nudges bring no answer. */
+  silentToldAt?: number;
+  /** Since when the agent has stood at a question or permission prompt, and whether the lead was told. */
+  blocked?: { since: number; told: boolean };
+  /** When `tell` last sent it something. */
+  toldAt?: number;
   /** No report up to this time needs posting any more. */
   lastPostedReportAt?: number;
   lastNoReportAt?: number;

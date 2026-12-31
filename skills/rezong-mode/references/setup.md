@@ -55,7 +55,7 @@ defaults (JSON has no comments, so the explanation follows below):
   "launchKeywords": "ulw set goal and work",
   "startupWaitSeconds": 180,
   "sessionsDir": "~/.numaru/agent/sessions",
-  "nudgeAfterMin": 15,
+  "nudgeAfterMin": 10,
   "postAfterMin": 20,
   "closeAfterMin": 5,
   "continueMax": 2,
@@ -92,8 +92,8 @@ Key by key (defaults in parentheses):
 - `startupWaitSeconds` (`180`): how long `launch` waits for a ready agent with an active goal.
 - `sessionsDir` (`~/.numaru/agent/sessions`): the numaru session store, read for the lane
   goal check and session ids.
-- `nudgeAfterMin` (`15`) / `postAfterMin` (`20`): freshness thresholds - minutes of quiet
-  before a lane is nudged, resp. minutes since the last post after which its newest report goes to the thread.
+- `nudgeAfterMin` (`10`) / `postAfterMin` (`20`): freshness thresholds - minutes of quiet
+  before a lane is nudged (again after twice as many; after four times as many the lead gets `SILENT`), resp. minutes since the last post after which its newest report goes to the thread.
 - `closeAfterMin` (`5`): minutes between a done claim and the automatic close in `watch`;
   also the object-done window.
 - `continueMax` (`2`) / `continueMaxHours` (`3`): how often, and until how long after the work began,
@@ -246,7 +246,7 @@ once per row:
 
 ```
 monitor op="command" title="rezong watch"      command="rezong watch"                   pattern="^[RLPHTW]"
-monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNPT]"
+monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNPST]"
 monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DUT]"
 monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^[HT][OI]"
 monitor op="command" title="rezong inbound"    command="rezong inbound <platform> --loop" pattern="^INBOUND[ _][tdsER]"

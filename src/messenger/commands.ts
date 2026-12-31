@@ -1,4 +1,4 @@
-// The messenger commands of the CLI (`send`, `reply`, `thread-done`, `react`, `thread`, `transcribe`). HTTP, clock, runner, environment and
+// The messenger commands of the CLI (`send`, `reply`, `thread-done`, `react`, `thread`, `transcribe`, `fetch`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -23,7 +23,7 @@ export type MessengerDeps = {
   print: (line: string) => void;
   /** The usage line of the running command, for error messages. */
   usage: string;
-  /** Fetched voice files are kept in `<stateDir>/voice`. */
+  /** Fetched files are kept in `<stateDir>/voice` and `<stateDir>/files`. */
   stateDir: string;
 };
 
@@ -301,13 +301,21 @@ export const threadCommand = async (deps: MessengerDeps, args: readonly string[]
   return 0;
 };
 
-const fetchVoice = async (deps: MessengerDeps, fileId: string): Promise<string> => {
-  const { name, bytes } = await telegramOf(deps, "transcribe").file(fileId);
-  const folder = join(deps.stateDir, "voice");
+const fetchFile = async (deps: MessengerDeps, cmd: string, fileId: string, kind: "voice" | "files"): Promise<string> => {
+  const { name, bytes } = await telegramOf(deps, cmd).file(fileId);
+  const folder = join(deps.stateDir, kind);
   await mkdir(folder, { recursive: true });
   const path = join(folder, name);
   await writeFile(path, bytes, { mode: 0o600 });
   return path;
+};
+
+/** `fetch --telegram FILE_ID`: saves a file of an `INBOUND` line and prints where. */
+export const fetchCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
+  const { values } = parseCommand({ args, options: { telegram: { type: "string" } } });
+  const id = required(deps, values.telegram, "fetch: --telegram");
+  deps.print(`FETCHED ${await fetchFile(deps, "fetch", id, "files")}`);
+  return 0;
 };
 
 /** `transcribe <file> | --telegram FILE_ID`: the hook's stdout is the text; no text is an error. */
@@ -324,7 +332,7 @@ export const transcribeCommand = async (
   if (hook === undefined) throw new UsageError("transcribe: hooks.transcribe is not configured");
   const file =
     values.telegram !== undefined
-      ? await fetchVoice(deps, required(deps, values.telegram, "transcribe: --telegram"))
+      ? await fetchFile(deps, "transcribe", required(deps, values.telegram, "transcribe: --telegram"), "voice")
       : required(deps, positionals[0], "transcribe: <file>");
   const result = await deps.run(fill(hook, { file }));
   if (result.code !== 0) throw new Error(`transcribe failed: ${result.err.trim() || `exit ${result.code}`}`);

@@ -98,7 +98,7 @@ const SETTINGS = {
   launchKeywords: text("ulw set goal and work"),
   startupWaitSeconds: amount(180),
   // following a lane
-  nudgeAfterMin: amount(15),
+  nudgeAfterMin: amount(10),
   postAfterMin: amount(20),
   closeAfterMin: amount(5),
   continueMax: amount(2),

@@ -42,7 +42,7 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | launchKeywords | `"ulw set goal and work"` | prepended to the lane prompt |
 | startupWaitSeconds | `180` | how long `launch` waits for a ready agent and an active goal |
 | sessionsDir | `~/.numaru/agent/sessions` | numaru session store, for the goal check and session ids |
-| nudgeAfterMin / postAfterMin | `15` / `20` | freshness thresholds |
+| nudgeAfterMin / postAfterMin | `10` / `20` | freshness thresholds; the second nudge and `SILENT` come after 2 and 4 times nudgeAfterMin |
 | closeAfterMin | `5` | minutes between a done claim and the automatic close in `watch` |
 | continueMax | `2` | how often `watch` sends a lane on after a partial claim, per piece of work |
 | continueMaxHours | `3` | no automatic continuation later than this after the work began |
@@ -121,6 +121,10 @@ type Lane = {
   lastActivityAt: number;                           // ms; set by launch, report, resume, an agent seen working
   lastNudgeAt?: number; lastPostedReportAt?: number; lastNoReportAt?: number;
   claimAnnounced?: boolean;                         // watch has announced the current claim
+  nudges?: number;                                  // since the last sign of life before lastNudgeAt
+  silentToldAt?: number;                            // when freshness gave it to the lead
+  blocked?: { since: number; told: boolean };       // the agent stands at a prompt; the lead was told
+  toldAt?: number;                                  // when tell last sent it something
   pausedWork?: number;                              // freshness ticks in a row that saw it work while paused
   history: { at: string; status: Lane["status"]; note?: string }[];
 };
@@ -408,7 +412,9 @@ The registry lock is given up after 10 s, so it is not held while a text goes ou
 is written first, without `delivery`, under the lock and only when the claim is still the same and no `pauseAsked` is
 set. For a minute such an entry means "being continued": `pause` waits for it and `tell` is refused.
 
-Commands that run on (`watch` and every `--loop`, `src/loop.ts`) survive a failing tick: it prints
+Of the commands that run on (`watch` and every `--loop`, `src/loop.ts`) one of each, for `inbound` one per platform, runs on a
+state folder: a second one ends with `LOOP_REFUSED <name> is already running on <stateDir>`, exit 1. The lock
+(`<stateDir>/loops/<name>.lock`, an SQLite transaction as for the lead inbox) goes with its process. They survive a failing tick: it prints
 `TICK_FAIL <command> <error>`, once for the same error in a row, and the next tick comes at its time. A single
 tick without `--loop` still ends with `ERROR`, exit 1.
 
@@ -561,10 +567,17 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
   `not-done`, skip panes in `ignorePanes`/foreign `workspaces`; a pane whose agent is `working` counts
   as activity (`lastActivityAt` = now). Nudging and posting run on separate clocks. With
   active = max(lastActivityAt, last report time, last status change in `history`) and quiet = now - active:
-  - quiet > nudgeAfterMin and not nudged since `active` (one nudge per silence): prompt the lane
+  - quiet for nudgeAfterMin, and again for twice as long, at least nudgeAfterMin apart: prompt the lane
     ("Reminder: you are the <key> lane...; report with rezong report"), print `NUDGED <key> delivery=<outcome>`,
     record (also when unconfirmed).
   - a failed prompt prints `PROMPT_FAIL <pane> <error>`, records no nudge and does not stop the sweep.
+  - quiet for four times nudgeAfterMin, with both nudges unanswered for nudgeAfterMin or a nudge that cannot be
+    delivered: print `SILENT <key> pane=<pane> quiet=<n>m nudges=<n>` once and send nothing more in this silence. A
+    sign of life (a report, a changed status, the agent seen `working`) begins the count anew.
+  - the agent is `blocked` (a question or permission prompt): nothing is sent to the pane. From the tick that first saw it,
+    after 10 minutes, print `STUCK <key> pane=<pane> blocked=<n>m`, once until it is seen in another state.
+  - the last report is a `question`, `blocker`, `halted` or `done`, and since then neither `tell` sent the lane anything nor
+    its status changed: no nudge and no `SILENT`, it waits for the lead.
   - the last post (before the first one: the launch) is more than postAfterMin ago and there is a report newer than
     lastPostedReportAt, however fresh, whether or not the agent is working, and both `hooks.threadReply` and the lane's thread are set: run the hook with the
     filtered and redacted report text (60 s limit). Exit 0 prints `POSTED <key>` and records it; anything else prints
@@ -624,11 +637,11 @@ still works as `--thread` beside `--to`.
   `sendMessage`/`editMessageText`; token `REZONG_TELEGRAM_TOKEN`. Inbound: `inbound telegram [--loop]`
   long-polls `getUpdates` (timeout 50 s) with the offset persisted at `<stateDir>/telegram-offset`
   after processing (at-least-once); only messages of an owner in one of the channels (see Config) print
-  `INBOUND telegram mid=<id> thread=<ref>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>][ voice=<file id>] |
+  `INBOUND telegram mid=<id> thread=<ref>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>][ voice=<file id>][ file=<file id>] |
   <text>`; others print `INBOUND_SKIP <reason>`. `<text>` is always one JSON string (`"<media>"` when
   the message has none), so a message is one line however many lines it holds. `forward=` marks a
   forwarded text with the origin's type (`user`, `hidden_user`, `chat`, `channel`) and id. A reply is
-  preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1][ voice=<file id>] | <original>`,
+  preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1][ voice=<file id>][ file=<file id>] | <original>`,
   the original as a JSON string, or only the part the owner marked (`quote=1`); `reply=external` means
   the original is in another chat (without a marked part its text is `"<unavailable>"`). The
   opening message of a forum topic does not count as an original. A message has a topic only when Telegram
@@ -700,7 +713,9 @@ still works as `--thread` beside `--to`.
   `transcribe <file>` runs `hooks.transcribe` with `{file}` and prints its stdout; a nonzero exit or an
   output without text is an error (exit 1). `transcribe --telegram FILE_ID` first fetches the voice,
   audio or video note named by `voice=` (`getFile`, at most 20 MB) to
-  `<stateDir>/voice/<file_unique_id><ending>`, readable by the owner only, and keeps it there.
+  `<stateDir>/voice/<file_unique_id><ending>`, readable by the owner only, and keeps it there;
+  `fetch --telegram FILE_ID` does the same for a photo (its largest size), document, video or animation named by `file=`, to
+  `<stateDir>/files/`, and prints `FETCHED <path>`.
 
 ## Ops (`src/cli.ts` helpers)
 
@@ -723,9 +738,9 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell o
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TAB_LEFT`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
 `DISTILL`, `DISTILL_*`, `CANDIDATE`, `RUNBOOK`, `RUNBOOK_*`, `FAMILY`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `REVIEW_WITHDRAWN`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
-`SIGNAL OK/FAIL`, `LANE_*`, `TORN_LINE`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+`SIGNAL OK/FAIL`, `LANE_*`, `TORN_LINE`, `PROMPT_FAIL`, `NUDGED`, `SILENT`, `STUCK`, `LOOP_REFUSED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
-`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,
+`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`, `FETCHED`,
 `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`, `PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,
 `SESSION_SAVED`, `UNREGISTERED`).

@@ -4,7 +4,7 @@ import { freemem, loadavg, totalmem } from "node:os";
 import { fill, type RezongConfig } from "./config.ts";
 import { deliver } from "./delivery.ts";
 import type { Herdr, Pane } from "./herdr.ts";
-import type { Journal } from "./journal.ts";
+import type { Journal, ReportKind } from "./journal.ts";
 import { type Lane, Registry, REOPENED_NOTE } from "./registry.ts";
 import { redact } from "./relay.ts";
 import { describeDropped, filterLines } from "./secret-scan.ts";
@@ -29,6 +29,12 @@ const LOST_NOTE = "LOST";
 const HOOK_TIMEOUT_MS = 60_000;
 const DEAD_REPEAT_MS = 60 * MINUTE;
 const UNKNOWN_TICKS = 3;
+const STUCK_AFTER_MS = 10 * MINUTE;
+const NUDGES = 2;
+/** In steps of `nudgeAfterMin`: nudged after one and two of them, given to the lead after four. */
+const SILENT_AFTER_STEPS = 4;
+/** After such a report the next word is the lead's. */
+const AWAITS_LEAD: readonly ReportKind[] = ["question", "blocker", "halted", "done"];
 
 const skippedByConfig = (config: RezongConfig, pane: Pane): boolean =>
   config.ignorePanes.includes(pane.paneId) ||
@@ -70,8 +76,9 @@ const postText = (report: string, ids: string[]): string => {
 
 /**
  * One freshness sweep over lanes with status `working` or `not-done`.
- * Two clocks run: a lane whose agent is not at work is nudged when it goes quiet, and the
+ * Two clocks run: a lane whose agent is not at work is nudged when it goes quiet and in the end given to the lead, and the
  * latest report is posted through `hooks.threadReply` once the last post is old enough, at work or not.
+ * A lane standing at a question or permission prompt gets no text, which would be taken for the answer: the lead is told once.
  * Lanes whose pane vanished are reported once, recorded in history.
  * Of paused lanes it only reports those that work all the same.
  */
@@ -120,7 +127,23 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
     const quiet = now - activeAt;
     const patch: Partial<Lane> = atWork ? { lastActivityAt: now } : {};
 
-    if (quiet > nudgeMs && (lane.lastNudgeAt ?? 0) <= activeAt) {
+    const isBlocked = pane.agentStatus === "blocked";
+    if (isBlocked) {
+      const since = lane.blocked?.since ?? now;
+      const told = lane.blocked?.told === true || now - since >= STUCK_AFTER_MS;
+      patch.blocked = { since, told };
+      if (told && lane.blocked?.told !== true)
+        lines.push(`STUCK ${lane.key} pane=${lane.pane} blocked=${Math.floor((now - since) / MINUTE)}m`);
+    }
+
+    const answeredAt = Math.max(turnedAt, lane.toldAt ?? 0);
+    const awaitsLead = report !== undefined && AWAITS_LEAD.includes(report.kind) && reportAt >= answeredAt;
+    const nudgedAt = lane.lastNudgeAt ?? 0;
+    const nudges = nudgedAt > activeAt ? (lane.nudges ?? 1) : 0;
+    const mayNudge = !atWork && !isBlocked && !awaitsLead && (lane.silentToldAt ?? 0) <= activeAt;
+    const answerIsDue = nudges === 0 || now - nudgedAt >= nudgeMs;
+    let unanswered = nudges >= NUDGES;
+    if (mayNudge && answerIsDue && nudges < NUDGES && quiet >= nudgeMs * (nudges + 1)) {
       const text =
         `Reminder: you are the ${lane.key} lane. ` +
         `Report with: rezong report ${lane.key} --kind milestone --text "..."`;
@@ -128,8 +151,13 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
       lines.push(...delivery.lines);
       if (delivery.outcome !== "failed") {
         patch.lastNudgeAt = now;
+        patch.nudges = nudges + 1;
         lines.push(`NUDGED ${lane.key} delivery=${delivery.outcome}`);
-      }
+      } else unanswered = true;
+    }
+    if (mayNudge && answerIsDue && unanswered && quiet >= nudgeMs * SILENT_AFTER_STEPS) {
+      patch.silentToldAt = now;
+      lines.push(`SILENT ${lane.key} pane=${lane.pane} quiet=${Math.floor(quiet / MINUTE)}m nudges=${nudges}`);
     }
 
     if (report) {
@@ -151,10 +179,12 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
       lines.push(`NO-REPORT ${lane.key}`);
     }
 
-    if (Object.keys(patch).length === 0) continue;
+    const unblocked = !isBlocked && lane.blocked !== undefined;
+    if (Object.keys(patch).length === 0 && !unblocked) continue;
     // The lane may have reported or claimed while its prompt or hook ran: only the marks change, on its newest state.
-    await registry.update(key, (fresh) => ({
+    await registry.update(key, ({ blocked, ...fresh }) => ({
       ...fresh,
+      ...(blocked && !unblocked ? { blocked } : {}),
       ...patch,
       lastActivityAt: Math.max(fresh.lastActivityAt, patch.lastActivityAt ?? 0),
     }));

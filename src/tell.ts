@@ -51,9 +51,10 @@ export const tellLane = async (
   } catch (error) {
     return { lines: [`TELL_UNVERIFIED ${key} ${error instanceof Error ? error.message : String(error)}`], code: 3 };
   }
+  const now = deps.clock.now();
+  await deps.registry.update(key, (fresh) => ({ ...fresh, toldAt: now }));
   if (state === "unconfirmed") return { lines: [`TELL_UNVERIFIED ${key} no answer from the pane`], code: 3 };
 
-  const now = deps.clock.now();
   await deps.registry.update(key, (fresh) => ({ ...fresh, lastActivityAt: Math.max(fresh.lastActivityAt, now) }));
   return { lines: [`TOLD ${key} ${state}`], code: 0 };
 };

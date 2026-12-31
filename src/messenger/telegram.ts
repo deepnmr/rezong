@@ -23,6 +23,11 @@ type TgMessage = {
   audio?: { file_id: string };
   video_note?: { file_id: string };
   location?: object;
+  /** One picture in several sizes, the largest last. */
+  photo?: { file_id: string }[];
+  document?: { file_id: string };
+  video?: { file_id: string };
+  animation?: { file_id: string };
 };
 
 type TgUpdate = { update_id: number; message?: TgMessage; edited_message?: TgMessage };
@@ -197,6 +202,12 @@ const voiceOf = (message: TgMessage): string => {
   return id === undefined ? "" : ` voice=${id}`;
 };
 
+/** The file id `fetch --telegram` takes. */
+const fileOf = (message: TgMessage): string => {
+  const id = (message.photo?.at(-1) ?? message.video ?? message.animation ?? message.document)?.file_id;
+  return id === undefined ? "" : ` file=${id}`;
+};
+
 type Reply = { target: string; marks: string; text: string };
 
 const replyOf = (message: TgMessage): Reply | undefined => {
@@ -208,7 +219,7 @@ const replyOf = (message: TgMessage): Reply | undefined => {
     if (message.is_topic_message === true && original.message_id === message.message_thread_id) return undefined;
     return {
       target: String(original.message_id),
-      marks: ` from=${original.from?.id ?? "unknown"}${quoted}${voiceOf(original)}`,
+      marks: ` from=${original.from?.id ?? "unknown"}${quoted}${voiceOf(original)}${fileOf(original)}`,
       text: quote ?? textOf(original),
     };
   }
@@ -221,7 +232,7 @@ const inboundLines = (message: TgMessage, edited: boolean): string[] => {
   const mid = `telegram mid=${message.message_id}`;
   const reply = replyOf(message);
   const target = reply === undefined ? "" : ` reply=${reply.target}`;
-  const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${target}${voiceOf(message)}`;
+  const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${target}${voiceOf(message)}${fileOf(message)}`;
   const line = `INBOUND ${mid} thread=${refOf(message)}${marks} | ${oneLine(textOf(message))}`;
   if (reply === undefined) return [line];
   return [`INBOUND_REPLY ${mid}${target}${reply.marks} | ${oneLine(reply.text)}`, line];

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { parseCommand } from "../args.ts";
 import type { InboundSource, RezongConfig } from "../config.ts";
+import { onlyLoop } from "../loop.ts";
 import { UsageError } from "../usage.ts";
 import { apiOf, discordOf, numeric, required, slackOf, tokenOf, type MessengerDeps } from "./commands.ts";
 import { discordInbound } from "./inbound-discord.ts";
@@ -67,11 +68,15 @@ export const inboundCommand = async (
     allowPositionals: true,
   });
   const once = values.loop !== true;
+  const begin = (): void => {
+    if (!once) onlyLoop(deps.stateDir, `inbound-${platform}`);
+  };
   if (platform === "telegram") {
     const token = tokenOf(deps, "inbound", "TELEGRAM_TOKEN");
     const gate = telegramGate(deps, sources.telegram);
     const api = apiOf(deps, "TELEGRAM", TELEGRAM_API);
     await mkdir(deps.stateDir, { recursive: true });
+    begin();
     await inboundLoop(deps.http, deps.clock, token, gate, join(deps.stateDir, "telegram-offset"), deps.print, { once, api });
     return 0;
   }
@@ -80,6 +85,7 @@ export const inboundCommand = async (
     const places = placesOf(platform, sources.discord.channels);
     const discord = discordOf(deps, "inbound");
     const ledger = new Ledger(deps.stateDir, platform);
+    begin();
     await discordInbound({ discord, ledger, clock: deps.clock, print: deps.print }, owners, places, once);
     return 0;
   }
@@ -90,6 +96,7 @@ export const inboundCommand = async (
       throw new UsageError("inbound: inbound.slack.channels takes channels only; threads rezong writes into are followed by themselves");
     const slack = slackOf(deps, "inbound");
     const ledger = new Ledger(deps.stateDir, platform);
+    begin();
     await slackInbound({ slack, ledger, clock: deps.clock, print: deps.print }, owners, places, once);
     return 0;
   }

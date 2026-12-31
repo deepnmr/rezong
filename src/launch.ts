@@ -363,7 +363,7 @@ export const reopenLane = async (
   let previous: Lane | undefined;
   const reopened = (fresh: Lane): Lane => {
     previous = fresh;
-    const { claim: _claim, pausedFrom: _from, pausedWork: _work, lastNudgeAt: _nudge, claimAnnounced: _said, ...kept } =
+    const { claim: _claim, pausedFrom: _from, pausedWork: _work, lastNudgeAt: _nudge, blocked: _blocked, claimAnnounced: _said, ...kept } =
       withNewWork(fresh, startIso);
     return {
       ...withStatus(kept, "working", REOPENED_NOTE, startIso),

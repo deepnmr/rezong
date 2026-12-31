@@ -47,7 +47,7 @@ test("file values win, unknown keys are ignored, wrong types fall back, ~ expand
   expect(c.stateDir).toBe("/home/ana/custom/state");
   expect(c.runbooksDir).toBe("/home/ana/books");
   expect(c.laneWorkspace).toBe("w6");
-  expect(c.nudgeAfterMin).toBe(15);
+  expect(c.nudgeAfterMin).toBe(10);
   expect(c.guard.panesMax).toBe(5);
   expect(c.guard.memFreeMinPct).toBe(20);
   expect(c.heavySlots).toBe(1);

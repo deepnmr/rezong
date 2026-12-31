@@ -1,4 +1,13 @@
+import { join } from "node:path";
+
+import { takeLock } from "./lock.ts";
 import type { Clock } from "./types.ts";
+
+/** Keeps a second loop of the same name from running on this state folder; the place is free again when the process ends. */
+export const onlyLoop = (stateDir: string, name: string): void => {
+  if (takeLock(join(stateDir, "loops", `${name}.lock`)) === undefined)
+    throw new Error(`LOOP_REFUSED ${name} is already running on ${stateDir}`);
+};
 
 /**
  * Runs a tick forever and prints its lines. A tick that throws costs one `TICK_FAIL <name> <error>` line, not

@@ -14,8 +14,9 @@ import { Herdr } from "./herdr.ts";
 import { inboxCommand } from "./inbox.ts";
 import { CheckpointConflict, Journal, onTornLine, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
-import { runTicks } from "./loop.ts";
+import { onlyLoop, runTicks } from "./loop.ts";
 import {
+  fetchCommand,
   reactCommand,
   replyCommand,
   sendCommand,
@@ -112,7 +113,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "print the lane table and registry/herdr drift; --all adds closed lanes, --write records session ids",
   },
   boot: { usage: "boot", desc: "read-only state summary after a restart" },
-  freshness: { usage: "freshness [--loop MIN]", desc: "nudge quiet lanes and post their reports" },
+  freshness: { usage: "freshness [--loop MIN]", desc: "nudge quiet lanes, name stuck and silent ones, and post lane reports" },
   "dead-panes": { usage: "dead-panes [--loop MIN]", desc: "report panes that look dead twice in a row, and panes nobody can identify" },
   guard: { usage: "guard [--loop MIN]", desc: "watch host load, memory, disk and pane count" },
   "can-launch": { usage: "can-launch", desc: "exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds" },
@@ -147,6 +148,10 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   transcribe: {
     usage: "transcribe <file> | transcribe --telegram FILE_ID",
     desc: "run hooks.transcribe on a file or a Telegram voice message and print its text",
+  },
+  fetch: {
+    usage: "fetch --telegram FILE_ID",
+    desc: "save a photo, document or video of a Telegram message (file=) and print FETCHED <path>",
   },
   catalog: { usage: "catalog [cmd]", desc: "list all commands, or print one usage block" },
 };
@@ -271,6 +276,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
     const minutes = Number(loop);
     if (!Number.isFinite(minutes) || minutes <= 0) throw new UsageError(`${cmd}: --loop takes minutes > 0`);
+    onlyLoop(config.stateDir, cmd);
     await runTicks(clock, minutes * 60_000, cmd, tick, (line) => console.log(line));
   };
 
@@ -398,6 +404,7 @@ const main = async (argv: string[]): Promise<number> => {
     }
 
     case "watch":
+      onlyLoop(config.stateDir, cmd);
       return watchLoop(flowDeps);
 
     case "pause": {
@@ -692,6 +699,9 @@ const main = async (argv: string[]): Promise<number> => {
 
     case "transcribe":
       return await transcribeCommand(messengerDeps, rest, config.hooks.transcribe);
+
+    case "fetch":
+      return await fetchCommand(messengerDeps, rest);
 
     default:
       throw new UsageError(`unknown command "${cmd}"`);
