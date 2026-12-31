@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { deliver } from "../src/delivery.ts";
 import { Herdr, HerdrError } from "../src/herdr.ts";
 import { fakeRunner, newWorld, type World } from "./fakes.ts";
 
@@ -181,11 +182,47 @@ describe("prompt and waitAgent", () => {
       const { world, herdr } = setup();
       world.panes.push({ pane_id: "w:p1", workspace_id: "w", agent: "numaru", agent_status: status });
       world.notReady.push("w:p1");
-      expect(await herdr.prompt("w:p1", "/goal pause", 1000)).toBe(status);
+      expect(await herdr.prompt("w:p1", "/goal pause", 1000)).toBe("unconfirmed");
       expect(world.typed).toEqual([{ pane: "w:p1", text: "/goal pause" }]);
       expect(world.keys).toEqual([{ pane: "w:p1", keys: "Enter" }]);
     });
   }
+
+  test("typed text counts as delivered only when the agent goes to work after Enter", async () => {
+    for (const status of ["idle", "done"]) {
+      const { world, herdr } = setup();
+      const pane = { pane_id: "w:p1", workspace_id: "w", agent: "numaru", agent_status: status };
+      world.panes.push(pane);
+      world.notReady.push("w:p1");
+      world.onKeys = () => {
+        pane.agent_status = "working";
+      };
+      expect(await deliver(herdr, "w:p1", "go on")).toEqual({ outcome: "delivered", lines: [] });
+    }
+  });
+
+  test("an agent that began to work before Enter proves nothing", async () => {
+    const { world, herdr } = setup();
+    const pane = { pane_id: "w:p1", workspace_id: "w", agent: "numaru", agent_status: "idle" };
+    world.panes.push(pane);
+    world.notReady.push("w:p1");
+    world.onTyped = () => {
+      pane.agent_status = "working";
+    };
+    expect(await herdr.prompt("w:p1", "go on", 1000)).toBe("unconfirmed");
+  });
+
+  test("a status that cannot be read after Enter is unconfirmed, not failed: the text is out", async () => {
+    const world = newWorld();
+    world.panes.push({ pane_id: "w:p1", workspace_id: "w", agent: "numaru", agent_status: "idle" });
+    world.notReady.push("w:p1");
+    const run = fakeRunner(world);
+    const herdr = new Herdr(
+      async (argv, options) => (world.keys.length > 0 ? { code: 1, out: "", err: "herdr is down" } : run(argv, options)),
+      async () => {},
+    );
+    expect(await deliver(herdr, "w:p1", "go on")).toEqual({ outcome: "unconfirmed", lines: [] });
+  });
 
   test("prompt() never types into a pane without an agent, where a shell would run the text", async () => {
     const { world, herdr } = setup();

@@ -2,7 +2,7 @@ import type { Herdr } from "./herdr.ts";
 
 const PROMPT_TIMEOUT_MS = 15_000;
 
-/** `unconfirmed`: the text was sent, but herdr saw no agent state before the timeout. */
+/** `unconfirmed`: the text was sent, but nothing showed that the agent took it (see `Herdr.prompt`). */
 export type Delivery = { outcome: "delivered" | "unconfirmed" | "failed"; lines: string[] };
 
 /** Sends text to a pane's agent. A pane that is gone or refuses is an outcome, never an exception. */

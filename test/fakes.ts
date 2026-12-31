@@ -38,6 +38,8 @@ export type World = {
   shellInFront: string[];
   /** Runs after each `pane send-text`. */
   onTyped?: () => void;
+  /** Runs after each `pane send-keys`. */
+  onKeys?: () => void;
   /** Text typed with `pane send-text`. */
   typed: { pane: string; text: string }[];
   /** Appended on every `agent prompt`: { pane, text }. */
@@ -214,6 +216,7 @@ export const fakeRunner = (world: World): Runner => {
       }
       if (a === "pane" && b === "send-keys") {
         world.keys.push({ pane: argv[3] ?? "", keys: argv.slice(4).join(" ") });
+        world.onKeys?.();
         return ok({});
       }
       return { code: 1, out: "", err: `fake herdr: unknown ${argv.join(" ")}` };

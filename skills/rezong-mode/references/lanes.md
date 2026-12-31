@@ -75,7 +75,8 @@ More work for a job that already had a lane goes to that lane, which still knows
   would close the lane with nothing proven. `reopen` insists on `--done` for a closed lane;
   with `tell` you must think of it. A mere answer to a question needs none.
 - `tell` prints `TOLD <key> <state>`, or `TELL_UNVERIFIED <key> <reason>` (exit 3): look at the
-  pane before you send it again, the text may have arrived.
+  pane before you send it again, the text may have arrived. For a lane that is at work this is the usual
+  answer, because only an agent that goes from rest to work shows that it took the text.
 - `reopen` continues the recorded session in a new tab, prints
   `REOPENED <key> pane=<p> tab=<t> session=<id>` and then the startup lines above. The text goes
   to `<stateDir>/lanes/<key>.reopen.md` with a fresh footer. `--dry-run` shows it first.

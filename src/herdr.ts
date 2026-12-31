@@ -59,6 +59,9 @@ const toPane = (raw: RawPane): Pane => ({
 /** States in which typed text reaches the agent's input, not a shell and not an open question. */
 const TYPEABLE = new Set(["idle", "working", "done"]);
 const TYPE_SETTLE_MS = 400;
+/** How long after Enter the agent is watched for going to work. */
+const START_READS = 10;
+const START_GAP_MS = 500;
 
 /** Adapter over the `herdr` CLI; every call goes through the injected runner and parses `{id, result}` JSON. */
 export class Herdr {
@@ -154,21 +157,34 @@ export class Herdr {
     return asString(result["agent_status"]) ?? "unconfirmed";
   }
 
+  /**
+   * Sends text to a pane's agent and returns the state seen after it, or "unconfirmed" when nothing shows
+   * that the agent took it. Text that had to be typed is confirmed only by the agent going to work.
+   */
   async prompt(paneId: string, text: string, timeoutMs: number): Promise<string> {
     const until = ["idle", "working", "blocked", "done"].flatMap((state) => ["--until", state]);
     try {
       return await this.waitCall(["agent", "prompt", paneId, text, "--wait", ...until, "--timeout", String(timeoutMs)]);
     } catch (error) {
       if (!(error instanceof HerdrError) || error.code !== "agent_not_ready") throw error;
-      const status = await this.typeableStatus(paneId);
-      if (status === undefined) throw error;
+      if ((await this.typeableStatus(paneId)) === undefined) throw error;
       await this.call(["pane", "send-text", paneId, text.replace(/[\x00-\x1f\x7f]+/g, " ")]);
       await this.sleep(TYPE_SETTLE_MS);
-      if ((await this.typeableStatus(paneId)) === undefined)
+      const before = await this.typeableStatus(paneId);
+      if (before === undefined)
         throw new Error(`text typed into ${paneId} but not submitted: its agent stopped or opened a question`);
       await this.sendKeys(paneId, "Enter");
-      return status;
+      return before !== "working" && (await this.goesToWork(paneId)) ? "working" : "unconfirmed";
     }
+  }
+
+  /** Whether the agent is seen working within the next seconds. The text is out, so a failing look is only a no. */
+  private async goesToWork(paneId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < START_READS; attempt++) {
+      await this.sleep(START_GAP_MS);
+      if ((await this.agentStatus(paneId).catch(() => undefined)) === "working") return true;
+    }
+    return false;
   }
 
   /** The agent's status when typed text would reach its input, else undefined. */
