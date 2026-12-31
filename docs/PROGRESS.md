@@ -44,6 +44,8 @@
 
 ## 남은 일
 
+- 2027.1.1-1: **기준을 dori 로 바꾼 첫 판**(사용자 2026-12-31 "rezong은 dori를 기준"). github.com/sisyphuslabs/omo-dori-mode-experimental c529361c 와 전수 대조(64묶음, STATUS-macpro1.md) 하여 결함 14건과 체감 큰 부분 5건을 고쳤다. 병합 관문(인용·코드 울타리 안의 판정을 세지 않음, 옛 CLEAR 지우기, 끝나지 않은 pull_request 워크플로 거부, 저장소가 허락하는 병합 방식 고르기), 사라지던 기록(원격 작업 영수증 비교, 끊긴 줄 뒤 새 줄, 읽을 수 없는 레인 파일 알리기), 자주 보고하는 레인도 20분마다 게시, 띄우기 실패 정리와 없는 --cwd 거부와 시작 실패 문구 표, 공백 글 거부·실시간 위치·General 주제, 리드가 듣는 STUCK·SILENT 와 사진·파일 받기(fetch)와 감시 하나만 돌기. dori 는 2026-11-08 부터 Sustainable Use License 이므로 코드를 옮기지 않고 동작만 보고 새로 썼다. 596/596 통과, typecheck 깨끗. 바뀐 것: freshness 무늬 ^[LNPST], nudgeAfterMin 기본값 10. 실제 GitHub PR·메신저·레인 왕복은 미확인.
+- dori 와 kbsi rezong-mode 의 관계: 같은 내용이 아니다. kbsi 판은 dori 0057f49(2026-10-15)에서 갈라졌고 공통 부분은 dori 가 153커밋 앞선다. kbsi 에만 있던 것은 lane-review 만 빼고 레종이 이미 가졌다.
 - 2026.12.31-2: 더 새로운 원본(kbsi 0.2.20 가지의 rezong-mode) 전수 대조 55묶음(STATUS-rezong2.md) 가운데 40여 건 반영. 결함 7(전달 판정, 입력 줄 보호, 증거 여러 개, 닫힌 레인 claim, 모르는 key, 주제 번호, {key} 훅), 부분 완료(partial-claimed·자동 이어 가기·정지 조건·report.json), 검토 기록·병합 관문(review-receipt/merge-gate, 자기 검토 거부 — 저장소 못 읽는 열린 레인 거부, BLOCK 은 기록), distill·runbook(lane-review 없는 동안 승인은 거부됨 — 다음 증분), 스레드 주소 한 꼴과 reply/thread-done, Discord·Slack 받기, 리드 inbox, macOS 메모리 압박 지표. 남긴 것: lane-review(R32-19), Slack 사용자 토큰 기능(R32-33, 하지 않음으로 기록), presence(R32-36·37), 발췌 거르기 보강(검토 D2)·threadDone 거르기(D5)·HERDR_PANE_ID 없는 기록 표시(D6)·lock GC 시험(D3)·tell --done 한도(D4). 실제 메신저·레인 왕복은 미확인.
 
 
