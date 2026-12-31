@@ -49,7 +49,7 @@ and `~/.rezong` holds neither `config.json` nor `state`, that file is used and `
 | heavyMaxLoad | `80` | no new heavy job above this 1-minute load |
 | deadPanePatterns | `["has stopped","no suitable jobs"]` | screen substrings that mark a dead agent pane, in any letter case |
 | guard | `{loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20}` | host thresholds |
-| hooks | `{}` | `threadReply`, `threadDone`, `transcribe`: argv templates with `{thread}`, `{text}`, `{key}`, `{file}` |
+| hooks | `{}` | `threadReply`, `threadDone`, `transcribe`: argv templates: `{thread}`, `{text}`, `{key}` in the first two, `{file}` in `transcribe` |
 
 `~` and `~/` expand to the home directory in `stateDir`, `defaultCwd`, `sessionsDir`.
 A malformed config file is a hard error (`ConfigError`), a missing one uses the defaults.
@@ -509,7 +509,8 @@ API error string. Errors never show the bot token of a Telegram address.
   preceded by `INBOUND_REPLY telegram mid=<id> reply=<mid> from=<sender id>[ quote=1][ voice=<file id>] | <original>`,
   the original as a JSON string, or only the part the owner marked (`quote=1`); `reply=external` means
   the original is in another chat (without a marked part its text is `"<unavailable>"`). The
-  opening message of a forum topic does not count as an original.
+  opening message of a forum topic does not count as an original. A message has a topic only when Telegram
+  marks it `is_topic_message`; the thread number of a plain reply names none.
 - `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?})`; a
   thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
   carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header

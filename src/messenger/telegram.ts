@@ -131,12 +131,16 @@ const writeOffset = (offsetFile: string, offset: number): void => {
   }
 };
 
+/** The forum topic of a message. Plain replies carry a `message_thread_id` too, and that one names no topic. */
+const topicOf = (message: TgMessage): number | undefined =>
+  message.is_topic_message === true ? message.message_thread_id : undefined;
+
 const gateReason = (gate: TgGate, message: TgMessage): string | undefined => {
   if (message.from?.id !== gate.ownerId) return `from ${message.from?.id ?? "unknown"} is not owner`;
   if (gate.groupChatId !== undefined && message.chat.id !== gate.groupChatId)
     return `chat ${message.chat.id} is not group ${gate.groupChatId}`;
-  if (gate.topicId !== undefined && message.message_thread_id !== gate.topicId)
-    return `topic ${message.message_thread_id ?? "none"} is not ${gate.topicId}`;
+  if (gate.topicId !== undefined && topicOf(message) !== gate.topicId)
+    return `topic ${topicOf(message) ?? "none"} is not ${gate.topicId}`;
   return undefined;
 };
 
@@ -185,7 +189,8 @@ const replyOf = (message: TgMessage): Reply | undefined => {
 /** The lines for one message of the owner: the original it replies to, if any, then the message. */
 const inboundLines = (message: TgMessage, edited: boolean): string[] => {
   const mid = `telegram mid=${message.message_id}`;
-  const topic = message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`;
+  const topicId = topicOf(message);
+  const topic = topicId === undefined ? "" : `:${topicId}`;
   const reply = replyOf(message);
   const target = reply === undefined ? "" : ` reply=${reply.target}`;
   const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${target}${voiceOf(message)}`;

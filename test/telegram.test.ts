@@ -108,10 +108,19 @@ describe("inboundLoop", () => {
   });
 
   test("the thread it prints leads a send back to the same topic", async () => {
-    const message = { message_id: 5, from: { id: 77 }, chat: { id: -1001 }, message_thread_id: 7, text: "hi" };
+    const message = { message_id: 5, from: { id: 77 }, chat: { id: -1001 }, message_thread_id: 7, is_topic_message: true, text: "hi" };
     const { lines } = await runOnce([{ update_id: 1, message }], gate, file("round"));
     const ref = /thread=(\S+)/.exec(lines[0] ?? "")?.[1];
     expect(telegramTarget("77", ref)).toEqual({ chat: "-1001", topic: 7 });
+  });
+
+  test("a reply in a group without topics names no topic, and does not pass a topic gate", async () => {
+    // Telegram sets message_thread_id on plain replies too; only is_topic_message makes it a topic.
+    const message = { message_id: 60, from: { id: 77 }, chat: { id: -1005 }, message_thread_id: 55, text: "yes" };
+    const open = await runOnce([{ update_id: 1, message }], gate, file("plain"));
+    expect(open.lines).toEqual(['INBOUND telegram mid=60 thread=-1005 | "yes"']);
+    const pinned = await runOnce([{ update_id: 1, message }], { ownerId: 77, topicId: 55 }, file("plain2"));
+    expect(pinned.lines).toEqual(["INBOUND_SKIP topic none is not 55"]);
   });
 
   test("offset file feeds the offset param and the batch advances it", async () => {
@@ -126,10 +135,10 @@ describe("inboundLoop", () => {
   test("non-owner, wrong chat and wrong topic are skipped with reasons", async () => {
     const strict: TgGate = { ownerId: 77, groupChatId: -5, topicId: 3 };
     const updates: Update[] = [
-      { update_id: 1, message: { message_id: 1, from: { id: 88 }, chat: { id: -5 }, message_thread_id: 3, text: "a" } },
-      { update_id: 2, message: { message_id: 2, from: { id: 77 }, chat: { id: -6 }, message_thread_id: 3, text: "b" } },
-      { update_id: 3, message: { message_id: 3, from: { id: 77 }, chat: { id: -5 }, message_thread_id: 4, text: "c" } },
-      { update_id: 4, message: { message_id: 4, from: { id: 77 }, chat: { id: -5 }, message_thread_id: 3, text: "d" } },
+      { update_id: 1, message: { message_id: 1, from: { id: 88 }, chat: { id: -5 }, message_thread_id: 3, is_topic_message: true, text: "a" } },
+      { update_id: 2, message: { message_id: 2, from: { id: 77 }, chat: { id: -6 }, message_thread_id: 3, is_topic_message: true, text: "b" } },
+      { update_id: 3, message: { message_id: 3, from: { id: 77 }, chat: { id: -5 }, message_thread_id: 4, is_topic_message: true, text: "c" } },
+      { update_id: 4, message: { message_id: 4, from: { id: 77 }, chat: { id: -5 }, message_thread_id: 3, is_topic_message: true, text: "d" } },
     ];
     const { lines } = await runOnce(updates, strict, file("c"));
     expect(lines[0]).toStartWith("INBOUND_SKIP");

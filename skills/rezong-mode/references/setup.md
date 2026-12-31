@@ -102,7 +102,7 @@ Key by key (defaults in parentheses):
 - `guard` (`loadAlert:150, loadOk:80, memFreeMinPct:20, diskFreeMinGb:50, panesMax:20`):
   host thresholds for `guard` and `can-launch`. `can-launch` holds when `panesMax` panes are
   open; `0` switches that limit off.
-- `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{text}`) posts a lane
+- `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{key}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. A typical `threadReply`:
   `["rezong", "send", "telegram", "--to", "<chat id>", "--text={text}", "--thread={thread}", "--literal"]`

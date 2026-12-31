@@ -128,7 +128,7 @@ export const freshnessTick = async (deps: MonitorDeps): Promise<string[]> => {
       const hook = config.hooks.threadReply;
       if (hook && lane.thread && now - reportAt > postMs && reportAt > (lane.lastPostedReportAt ?? 0)) {
         const text = redact(report.text, { ids: [config.leadPane, ...panes.flatMap((item) => [item.paneId, item.tabId ?? ""])] });
-        const failure = await hookFailure(run, fill(hook, { thread: lane.thread, text }));
+        const failure = await hookFailure(run, fill(hook, { thread: lane.thread, key: lane.key, text }));
         if (failure === undefined) {
           patch.lastPostedReportAt = now;
           lines.push(`POSTED ${lane.key}`);

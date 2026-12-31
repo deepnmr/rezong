@@ -202,6 +202,16 @@ describe("freshness", () => {
     expect(await freshnessTick(deps)).toEqual([]);
   });
 
+  test("the threadReply hook gets the lane's key", async () => {
+    const { deps, world, clock } = makeDeps(newWorld(), { hooks: { threadReply: ["notify", "{key}", "{thread}", "{text}"] } });
+    world.commands["notify alpha T1 done half"] = 0;
+    addPane(world, "w:p1", "working");
+    await deps.registry.write(makeLane({ thread: "T1" }));
+    await deps.journal.report("alpha", "milestone", "done half", T0);
+    clock.advance(21 * MIN);
+    expect(await freshnessTick(deps)).toEqual(["POSTED alpha"]);
+  });
+
   test("a failed hook is no post: it says why and the next tick tries again", async () => {
     const { deps, world, clock } = makeDeps(newWorld(), {
       hooks: { threadReply: ["sh", "-c", "reply {thread} {text}"] },
