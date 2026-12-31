@@ -70,6 +70,12 @@ describe("lastVerdict", () => {
   });
 });
 
+test("a CLEAR followed by BLOCK wording is no verdict", () => {
+  expect(lastVerdict("CLEAR\n\nOverall verdict: BLOCK")).toHaveProperty("problem");
+  expect(lastVerdict("CLEAR\nNOT CLEAR at all")).toHaveProperty("problem");
+  expect(lastVerdict("the block was moved\nCLEAR")).toHaveProperty("verdict", "CLEAR");
+});
+
 describe("review-receipt", () => {
   test("binds the verdict to the reviewed head", async () => {
     const input = { pull: "https://github.com/acme/site/pull/42", sha: HEAD_SHA.toUpperCase(), verdict: "CLEAR", by: "ana" } as const;
@@ -164,6 +170,11 @@ describe("a lane cannot review the pull request it made", () => {
     expect(await refusal()).toContain("was made in /trees/alpha-login");
   });
 
+  test("an open lane without one readable repository cannot record a receipt", async () => {
+    await deps.registry.write(lane("alpha", { cwd: "/not-a-repo" }));
+    expect(await refusal()).toContain("no repository of this lane could be read");
+  });
+
   test("but not those of a lane whose name fits better", async () => {
     await deps.registry.write(lane("alpha"));
     await deps.registry.write(lane("alpha-login", { pane: "w:p2" }));
@@ -178,6 +189,7 @@ describe("a lane cannot review the pull request it made", () => {
     await deps.registry.write(lane("alpha", { done: `merged ${PR}`, status: "closed" }));
     expect((await record("CLEAR", "w:p1")).code).toBe(5);
     await deps.registry.write(lane("beta"));
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo", reflog: [`${"2".repeat(40)} commit: other work`] }] });
     expect((await record("CLEAR", "w:p1")).code).toBe(0);
   });
 });
@@ -331,3 +343,4 @@ describe("merge-gate --merge", () => {
     expect(lines[1]).toBe(`MERGE_UNVERIFIED ${PR} state OPEN`);
   });
 });
+

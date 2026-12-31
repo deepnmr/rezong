@@ -50,15 +50,28 @@ const badRef = (text: string): GateResult => ({
  */
 export const lastVerdict = (text: string): { verdict: Verdict } | { problem: string } => {
   let last: string | undefined;
+  let after = "";
+  const following: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/[*_`#>]/g, "").replace(/^[\s-]+/, "").trim();
     const labelled = /^(?:final\s+)?(?:verdict|판정)\s*[:：](.*)$/i.exec(line)?.[1]?.trim();
     // A label alone announces the verdict on a later line.
     if (labelled !== undefined) last = labelled;
     else if (/^(?:CLEAR|BLOCK(?:ED)?)\b/.test(line)) last = line;
+    else {
+      following.push(line);
+      continue;
+    }
+    following.length = 0;
   }
+  after = following.join("\n");
   if (last === undefined) return { problem: "no verdict line (CLEAR or BLOCK)" };
-  if (/^CLEAR[.!]?$/.test(last)) return { verdict: "CLEAR" };
+  if (/^CLEAR[.!]?$/.test(last)) {
+    // Toward refusal: BLOCK-shaped wording after the last plain CLEAR leaves no single reading.
+    if (/\bBLOCK(?:ED)?\b|\bNOT\s+CLEAR\b/i.test(after))
+      return { problem: "a BLOCK appears after the last CLEAR line, so the text has no single verdict" };
+    return { verdict: "CLEAR" };
+  }
   if (/^BLOCK(?:ED)?\b/.test(last) && !/\bCLEAR\b/.test(last)) return { verdict: "BLOCK" };
   return { problem: `the last verdict line is neither a plain CLEAR nor a BLOCK: ${JSON.stringify(last.slice(0, 120))}` };
 };
@@ -118,15 +131,23 @@ const authorship = async (
   if (ownerOf(basename(branch), [lane.key, ...otherKeys]) === lane.key) return `the branch ${branch} carries its name`;
   const commits = new Set((origin.commits ?? []).flatMap(({ oid }) => (oid ? [oid] : [])));
   if (origin.headRefOid) commits.add(origin.headRefOid);
-  for (const { path } of await laneWorktrees(run, lane, [], { defaultCwd, otherKeys })) {
+  const trees = await laneWorktrees(run, lane, [], { defaultCwd, otherKeys });
+  let unread = trees.length === 0;
+  for (const { path } of trees) {
     // The reflog of HEAD belongs to one worktree, so a reviewer who only checked the branch out is not in it.
     const log = await git(run, path, "log", "-g", "--format=%H %gs", "HEAD");
-    if (log.code !== 0) continue;
+    if (log.code !== 0) {
+      unread = true;
+      continue;
+    }
     for (const line of log.out.split("\n")) {
       const [sha = "", ...subject] = line.split(" ");
       if (commits.has(sha) && madeHere(subject.join(" "))) return `commit ${sha.slice(0, 10)} was made in ${path}`;
     }
   }
+  // No repository of the lane could be read: nothing tells the receipt apart from its own work.
+  if (unread && lane.status !== "closed")
+    return "no repository of this lane could be read; record the receipt from the lead pane";
   return undefined;
 };
 
