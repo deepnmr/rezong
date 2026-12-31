@@ -45,7 +45,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "give an open lane an answer, or a follow-up job with its own done signals",
   },
   "claim-done": {
-    usage: "claim-done [<key>] --evidence TEXT",
+    usage: "claim-done [<key>] --evidence TEXT [--evidence TEXT ...]",
     desc: "claim a lane done (key defaults to the lane owning HERDR_PANE_ID)",
   },
   "object-done": {
@@ -63,11 +63,11 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
   pause: { usage: "pause <key> [--note TEXT]", desc: "deliver /goal pause and verify it on screen" },
   resume: { usage: "resume <key>", desc: "deliver /goal resume and verify it on screen" },
   report: {
-    usage: "report <key> --kind milestone|blocker|question|halted|done --text TEXT",
+    usage: "report [<key>] --kind milestone|blocker|question|halted|done --text TEXT",
     desc: "append a lane report and bump its activity; a question or blocker is prompted to the lead",
   },
   checkpoint: {
-    usage: "checkpoint <key> --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]",
+    usage: "checkpoint [<key>] --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]",
     desc: "record one finished step idempotently",
   },
   checkpoints: { usage: "checkpoints <key>", desc: "print the lane's checkpoints as JSON lines" },
@@ -138,6 +138,13 @@ const numeric = (cmd: string, name: string, raw: string): number => {
   return value;
 };
 
+/** Every value of an option that may be given several times, joined; a blank one is mostly a shell mistake. */
+const joined = (cmd: string, values: readonly string[] | undefined, name: string): string => {
+  if (values === undefined) throw new UsageError(`${cmd}: --${name} is required\n${usageOf(cmd)}`);
+  if (values.some((value) => value.trim() === "")) throw new UsageError(`${cmd}: --${name} is blank\n${usageOf(cmd)}`);
+  return values.map((value) => value.trim()).join("; ");
+};
+
 const print = (lines: readonly string[]): void => {
   for (const line of lines) console.log(line);
 };
@@ -199,6 +206,8 @@ const main = async (argv: string[]): Promise<number> => {
     clock,
     configPath: resolve(configPath()),
   };
+
+  const callerPane = process.env["HERDR_PANE_ID"];
 
   const messengerDeps: MessengerDeps = {
     http: fetchHttp,
@@ -299,11 +308,10 @@ const main = async (argv: string[]): Promise<number> => {
     case "claim-done": {
       const { values, positionals } = parseCommand({
         args: rest,
-        options: { evidence: { type: "string" } },
+        options: { evidence: { type: "string", multiple: true } },
         allowPositionals: true,
       });
-      const evidence = need(cmd, values.evidence, "evidence");
-      const result = await claimDone(flowDeps, positionals[0], evidence, process.env["HERDR_PANE_ID"]);
+      const result = await claimDone(flowDeps, positionals[0], joined(cmd, values.evidence, "evidence"), callerPane);
       return emit(result);
     }
 
@@ -353,11 +361,13 @@ const main = async (argv: string[]): Promise<number> => {
         options: { kind: { type: "string" }, text: { type: "string" } },
         allowPositionals: true,
       });
-      const key = needPos(cmd, positionals, 0, "key");
       const kind = need(cmd, values.kind, "kind");
       if (!REPORT_KINDS.includes(kind))
         throw new UsageError(`${cmd}: --kind must be one of ${REPORT_KINDS.join("|")}`);
-      print(await reportLane(flowDeps, key, kind as ReportKind, need(cmd, values.text, "text")));
+      const text = need(cmd, values.text, "text");
+      const lane = await registry.find(positionals[0], callerPane);
+      if (typeof lane === "string") return emit({ lines: [`REPORT_REFUSED ${lane}`], code: 1 });
+      print(await reportLane(flowDeps, lane.key, kind as ReportKind, text));
       return 0;
     }
 
@@ -372,11 +382,12 @@ const main = async (argv: string[]): Promise<number> => {
         },
         allowPositionals: true,
       });
-      const key = needPos(cmd, positionals, 0, "key");
       const step = need(cmd, values.step, "step");
+      const lane = await registry.find(positionals[0], callerPane);
+      if (typeof lane === "string") return emit({ lines: [`CHECKPOINT_REFUSED ${lane}`], code: 1 });
       try {
         const outcome = await journal.checkpoint(
-          key,
+          lane.key,
           {
             step,
             result: need(cmd, values.result, "result"),
@@ -385,7 +396,7 @@ const main = async (argv: string[]): Promise<number> => {
           },
           clock.now(),
         );
-        console.log(`CHECKPOINT ${key} ${step} ${outcome}`);
+        console.log(`CHECKPOINT ${lane.key} ${step} ${outcome}`);
         return 0;
       } catch (error) {
         if (error instanceof CheckpointConflict) {

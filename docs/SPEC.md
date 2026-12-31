@@ -123,6 +123,9 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   `kind: milestone|blocker|question|halted|done`. `report(key, kind, text)` appends (fsync) and returns
   the display line `[REPORT] <key> | <kind> | <text>`; it also bumps the lane's `lastActivityAt` when
   the lane exists.
+- The commands `report [<key>]` and `checkpoint [<key>]` refuse a key that is not registered (`REPORT_REFUSED` /
+  `CHECKPOINT_REFUSED <key> unknown lane`, exit 1), because nobody would ever read what they wrote. Without a key
+  they mean the open lane of the caller's pane, like `claim-done`.
 - Reports to the lead (`src/relay.ts`): the `report` command also prompts the display line, folded to one
   line, into `leadPane` when the kind is `question` or `blocker` (not when `leadPane` is empty or is the
   lane's own pane). Before that the lead's screen is read (`src/input-line.ts`): the input is what stands between
@@ -253,9 +256,11 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
 `failed` (not sent; a `PROMPT_FAIL <pane> <error>` line says why). A failed delivery never undoes the change.
 `tell`, `pause` and `resume` are about the delivery itself and say it with their own lines and exit 3.
 
-- `claim-done [<key>] --evidence TEXT`: sets `claim` and status `done-claimed`, prints
+- `claim-done [<key>] --evidence TEXT [--evidence TEXT ...]`: several pieces of evidence are joined by `; `, a blank
+  one is a usage error. Sets `claim` and status `done-claimed`, prints
   `CLAIMED <key> <at> closes=<time>`, where the time is `closeAfterMin` after this claim. A claim made from another
-  pane than the lane's is also sent to the lane. Without `<key>`, the lane whose `pane` equals the caller's `HERDR_PANE_ID` is used.
+  pane than the lane's is also sent to the lane. Without `<key>`, the open lane whose `pane` equals the caller's `HERDR_PANE_ID` is used
+  (herdr gives pane ids out again, so closed lanes do not count).
   A second claim replaces the first only if the lane is not closed.
 - `object-done <key> --reason TEXT [--reason TEXT ...]`: within `closeAfterMin` of the claim, records the
   objection (several reasons joined by `; `), sets status back to `working`, clears the claim, prompts the lane

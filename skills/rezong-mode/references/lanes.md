@@ -87,15 +87,16 @@ More work for a job that already had a lane goes to that lane, which still knows
 
 ## Reporting and checkpoints
 
-- `rezong report <key> --kind milestone|blocker|question|halted|done --text TEXT` appends
+- `rezong report [<key>] --kind milestone|blocker|question|halted|done --text TEXT` appends
   to `<key>.reports.jsonl`, prints `[REPORT] <key> | <kind> | <text>` and bumps the lane's
-  activity. Lanes report milestones as they land, blockers and questions immediately.
+  activity. Without `<key>` it is the open lane of the caller's pane; an unknown key is refused (exit 1),
+  and the same holds for `checkpoint`. Lanes report milestones as they land, blockers and questions immediately.
   A `question` or `blocker` is also prompted into `leadPane`; if the lead cannot be reached the
   command adds `PROMPT_FAIL <pane> <error>` and still exits 0, because the report is recorded.
   `PROMPT_DEFERRED <pane> <reason>` means that somebody is typing there, or that the input could not be made
   out: nothing was typed, and the lead gets the report from `rezong watch`.
   `rezong watch` prints every new report once as `REPORT <key> | <kind> | <text>`.
-- `rezong checkpoint <key> --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]`
+- `rezong checkpoint [<key>] --step ID --result TEXT [--evidence E ...] [--remote-effect R ...]`
   records one finished step. It is idempotent: the same `step` with identical `result` and
   `evidence` is accepted silently; a different payload for an existing `step` is refused
   (`ERROR` + exit 1, `CheckpointConflict`). Discipline: checkpoint after every step with a
@@ -107,8 +108,8 @@ More work for a job that already had a lane goes to that lane, which still knows
 Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`. On
 `unconfirmed` look at the pane before you send it again; on `failed` the lane does not know yet.
 
-- `rezong claim-done [<key>] --evidence TEXT` -> status `done-claimed`, prints
-  `CLAIMED <key> <at> closes=<time>`. Without `<key>`, the lane owning the caller's `HERDR_PANE_ID` is
+- `rezong claim-done [<key>] --evidence TEXT [--evidence TEXT ...]` -> status `done-claimed`, prints
+  `CLAIMED <key> <at> closes=<time>`. Without `<key>`, the open lane owning the caller's `HERDR_PANE_ID` is
   used. A second claim replaces the first unless the lane is closed. Evidence must point at
   something checkable, not "done".
 - `rezong object-done <key> --reason TEXT [--reason TEXT ...]` -> within `closeAfterMin` of the claim: records

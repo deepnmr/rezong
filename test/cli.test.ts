@@ -40,6 +40,14 @@ const run = async (...args: string[]): Promise<{ out: string; err: string; code:
   return { out, err, code };
 };
 
+/** Puts a lane on record as another command would have left it. */
+const register = (key: string, extra: Record<string, unknown> = {}): string => {
+  const file = join(dir, "state", "lanes", `${key}.json`);
+  mkdirSync(join(dir, "state", "lanes"), { recursive: true });
+  writeFileSync(file, JSON.stringify({ key, pane: "w:p1", status: "working", lastActivityAt: 0, history: [], ...extra }));
+  return file;
+};
+
 test("catalog lists the commands one per line", async () => {
   const { out, code } = await run("catalog");
   expect(code).toBe(0);
@@ -62,6 +70,7 @@ test("the SKILL.md command table lists exactly the catalog", async () => {
 });
 
 test("report, checkpoint and checkpoints round-trip on the state dir", async () => {
+  register("k1");
   const report = await run("report", "k1", "--kind", "milestone", "--text", "halfway there");
   expect(report.code).toBe(0);
   expect(report.out.trim()).toBe("[REPORT] k1 | milestone | halfway there");
@@ -86,6 +95,42 @@ test("report, checkpoint and checkpoints round-trip on the state dir", async () 
   expect(parsed.step).toBe("s1");
   expect(parsed.result).toBe("ok");
   expect(parsed.evidence).toEqual(["e1"]);
+});
+
+test("claim-done keeps every --evidence and refuses a blank one", async () => {
+  const file = register("k1");
+  for (const blank of [["--evidence", "  "], ["--evidence", "sha abc", "--evidence", ""]]) {
+    const refused = await run("claim-done", "k1", ...blank);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain("ERROR claim-done: --evidence is blank");
+  }
+  expect(JSON.parse(readFileSync(file, "utf8")).status).toBe("working");
+
+  expect((await run("claim-done", "k1", "--evidence", "sha abc", "--evidence", "PR 12")).code).toBe(0);
+  expect(JSON.parse(readFileSync(file, "utf8")).claim.evidence).toBe("sha abc; PR 12");
+});
+
+test("report and checkpoint refuse an unknown key and write nothing", async () => {
+  const report = await run("report", "typo", "--kind", "milestone", "--text", "hi");
+  expect(report.code).toBe(1);
+  expect(report.err).toContain("ERROR REPORT_REFUSED typo unknown lane");
+  const checkpoint = await run("checkpoint", "typo", "--step", "s", "--result", "ok");
+  expect(checkpoint.code).toBe(1);
+  expect(checkpoint.err).toContain("ERROR CHECKPOINT_REFUSED typo unknown lane");
+  expect(existsSync(join(dir, "state", "lanes", "typo.reports.jsonl"))).toBe(false);
+  expect(existsSync(join(dir, "state", "lanes", "typo.checkpoints.jsonl"))).toBe(false);
+});
+
+test("report and checkpoint without a key mean the open lane of the caller's pane", async () => {
+  register("a-old", { status: "closed" });
+  register("b-new");
+  const nowhere = await run("report", "--kind", "milestone", "--text", "hi");
+  expect(nowhere.err).toContain("ERROR REPORT_REFUSED no key and no caller pane");
+  env["HERDR_PANE_ID"] = "w:p1";
+  expect((await run("report", "--kind", "milestone", "--text", "hi")).out.trim()).toBe("[REPORT] b-new | milestone | hi");
+  expect((await run("checkpoint", "--step", "s", "--result", "ok")).out.trim()).toBe("CHECKPOINT b-new s recorded");
+  env["HERDR_PANE_ID"] = "w:p2";
+  expect((await run("checkpoint", "--step", "s", "--result", "ok")).err).toContain("no open lane for pane w:p2");
 });
 
 test("worklog add, list and find print JSON lines", async () => {

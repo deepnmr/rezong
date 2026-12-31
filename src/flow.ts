@@ -29,22 +29,15 @@ const minutesMs = (minutes: number): number => minutes * 60_000;
 
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** Sets the done claim on a lane; without a key, the lane owning the caller's pane is used. */
+/** Sets the done claim on a lane; without a key, the open lane owning the caller's pane is used. */
 export const claimDone = async (
   deps: FlowDeps,
   key: string | undefined,
   evidence: string,
   callerPane?: string,
 ): Promise<FlowResult> => {
-  let lane: Lane | null = null;
-  if (key !== undefined) {
-    lane = await deps.registry.read(key);
-    if (!lane) return { lines: [`CLAIM_REFUSED ${key} unknown lane`], code: 1 };
-  } else {
-    if (!callerPane) return { lines: ["CLAIM_REFUSED no key and no caller pane"], code: 1 };
-    lane = (await deps.registry.list()).find((item) => item.pane === callerPane) ?? null;
-    if (!lane) return { lines: [`CLAIM_REFUSED no lane for pane ${callerPane}`], code: 1 };
-  }
+  const lane = await deps.registry.find(key, callerPane);
+  if (typeof lane === "string") return { lines: [`CLAIM_REFUSED ${lane}`], code: 1 };
 
   const at = iso(deps.clock.now());
   const claimed = await deps.registry.update(lane.key, (fresh) =>

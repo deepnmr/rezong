@@ -100,7 +100,7 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 
 ## The done protocol
 
-- A lane claims with `rezong claim-done <key> --evidence TEXT`. Status becomes `done-claimed`.
+- A lane claims with `rezong claim-done <key> --evidence TEXT`, one `--evidence` for each thing it can show. Status becomes `done-claimed`.
 - An objection window of `closeAfterMin` minutes (default 5) follows. If the claim looks
   wrong, the lead runs `rezong object-done <key> --reason TEXT`: the claim is cleared and
   the lane is prompted back to work. After the window, object-done is refused (exit 2).

@@ -186,6 +186,17 @@ export class Registry {
     return lanes.sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   }
 
+  /**
+   * The lane a command is about: the one named, else the open lane of the caller's pane. herdr gives pane ids
+   * out again, so a closed lane may carry the same one. A string says why there is none.
+   */
+  async find(key: string | undefined, callerPane: string | undefined): Promise<Lane | string> {
+    if (key !== undefined) return (await this.read(key)) ?? `${key} unknown lane`;
+    if (!callerPane) return "no key and no caller pane";
+    const open = (await this.list()).filter((lane) => lane.status !== "closed");
+    return open.find((lane) => lane.pane === callerPane) ?? `no open lane for pane ${callerPane}`;
+  }
+
   async remove(key: string): Promise<void> {
     await rm(join(this.lanesDir, `${key}.json`), { force: true });
   }

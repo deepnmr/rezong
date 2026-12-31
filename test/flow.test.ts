@@ -74,6 +74,13 @@ describe("claimDone", () => {
     expect(world.prompts).toEqual([]);
   });
 
+  test("without a key, a closed lane that had the same pane id is passed over", async () => {
+    await registry.write(lane("a-old", { status: "closed" }));
+    await registry.write(lane("b-new"));
+    expect((await claimDone(deps, undefined, "done", "w:p1")).lines[0]).toStartWith("CLAIMED b-new ");
+    expect((await claimDone(deps, undefined, "done", "w:p2")).lines).toEqual(["CLAIM_REFUSED no open lane for pane w:p2"]);
+  });
+
   test("a claim made from another pane is told to the lane, with the closing time", async () => {
     await registry.write(lane("alpha"));
     world.waitStates["w:p1"] = "timeout";
