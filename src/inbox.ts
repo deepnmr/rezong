@@ -31,8 +31,11 @@ type LeadState = "free" | "busy" | "typing" | "unclear" | "away" | "none";
 type Waiting = Report & { key: string; pane: string | undefined };
 type Given = Record<string, number>;
 
-/** What `watch` remembers between ticks: how often in a row the lead could not be given its reports. */
-export type LeadSight = { missed: number };
+/** What `watch` remembers between ticks: how often in a row the lead could not be given its reports, and the unreadable lanes it has named. */
+export type LeadSight = {
+  missed: number;
+  namedUnreadable?: string[];
+};
 
 const MISSES_BEFORE_PRINTING = 3;
 const BATCH_CHARS = 20_000;

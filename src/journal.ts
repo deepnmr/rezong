@@ -17,16 +17,29 @@ export type Checkpoint = {
 
 export class CheckpointConflict extends Error {}
 
+/** Appends one line, on a line of its own even when the last writer died in the middle of one. */
 export const appendSynced = async (path: string, line: string): Promise<void> => {
-  const fd = await open(path, "a");
+  const fd = await open(path, "a+");
   try {
-    await fd.write(`${line}\n`);
+    const { size } = await fd.stat();
+    const last = size > 0 ? (await fd.read(Buffer.alloc(1), 0, 1, size - 1)).buffer.toString() : "\n";
+    await fd.write(`${last === "\n" ? "" : "\n"}${line}\n`);
     await fd.sync();
   } finally {
     await fd.close();
   }
 };
 
+let tellTorn: (line: string) => void = () => {};
+let told = new Set<string>();
+
+/** Who hears of lines that cannot be read, as `TORN_LINE <file>:<line>`, each once per process. The CLI sets it. */
+export const onTornLine = (tell: (line: string) => void): void => {
+  tellTorn = tell;
+  told = new Set();
+};
+
+/** The entries of a file with one JSON value per line. A line that is none is told of and left out. */
 export const readJsonl = async <T>(path: string): Promise<T[]> => {
   let text: string;
   try {
@@ -35,12 +48,14 @@ export const readJsonl = async <T>(path: string): Promise<T[]> => {
     return [];
   }
   const items: T[] = [];
-  for (const line of text.split("\n")) {
+  for (const [at, line] of text.split("\n").entries()) {
     if (!line.trim()) continue;
     try {
       items.push(JSON.parse(line) as T);
     } catch {
-      // Skip a line mid-write; it will parse on the next read.
+      const place = `${path}:${at + 1}`;
+      if (!told.has(place)) tellTorn(`TORN_LINE ${place}`);
+      told.add(place);
     }
   }
   return items;
@@ -92,12 +107,27 @@ export class Journal {
     atMs: number,
   ): Promise<"recorded" | "already"> {
     await mkdir(this.lanesDir, { recursive: true });
-    const existing = (await this.checkpoints(key)).find((item) => item.step === input.step);
+    const recorded = await this.checkpoints(key);
+    const existing = recorded.find((item) => item.step === input.step);
     if (existing) {
-      if (existing.result === input.result && sameStrings(existing.evidence, input.evidence)) return "already";
+      const parts = [
+        ...(existing.result === input.result ? [] : ["result"]),
+        ...(sameStrings(existing.evidence, input.evidence) ? [] : ["evidence"]),
+        ...(sameStrings(existing.remoteEffects ?? [], input.remoteEffects) ? [] : ["remote effects"]),
+      ];
+      if (parts.length === 0) return "already";
       throw new CheckpointConflict(
-        `checkpoint "${input.step}" for lane ${key} already recorded with different content`,
+        `checkpoint "${input.step}" for lane ${key} already recorded with different content (${parts.join(", ")}): ` +
+          "nothing was written; record what is new under a step of its own",
       );
+    }
+    for (const effect of input.remoteEffects) {
+      const other = recorded.find((item) => item.remoteEffects?.includes(effect));
+      if (other)
+        throw new CheckpointConflict(
+          `remote effect ${JSON.stringify(effect)} is already recorded with step "${other.step}" of lane ${key}: ` +
+            "nothing was written; if it was done a second time, say which one it is (commit, address, id)",
+        );
     }
     const entry: Checkpoint = { at: new Date(atMs).toISOString(), ...input };
     await appendSynced(this.checkpointsPath(key), JSON.stringify(entry));

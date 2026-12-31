@@ -127,7 +127,10 @@ type Lane = {
 ```
 
 API: `write(lane)` (whole lane, for a new one), `update(key, change) -> Lane | null`,
-`read(key) -> Lane | null`, `list() -> Lane[]` (sorted by key), `remove(key)` (only used by tests).
+`read(key) -> Lane | null`, `list() -> Lane[]` (sorted by key), `scan() -> {lanes, unreadable}`, `remove(key)`.
+Null means that there is no such lane. A lane file that is there but holds no lane is an error naming it
+(`lane <key> is unreadable: <path>: <why>`) in every command about that lane; `launch` and `adopt` never write over it.
+`list` leaves it out; `sync`, `boot` (exit 1) and `watch` (once) print `LANE_UNREADABLE <key> <why>`.
 Status changes always append to `history`.
 
 Several processes change lanes at once (the lane itself, `watch`, `freshness`, the lead). Every change to a
@@ -141,6 +144,9 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
 
 ## Journals (`src/journal.ts`)
 
+- Every `.jsonl` file: a new entry begins on a line of its own, also after a line whose writer died in the middle.
+  A line that cannot be read is left out and told of as `TORN_LINE <file>:<line>`, once per process: in the output of
+  `watch`, `freshness` and `boot`, on stderr of the other commands. (`reviews.jsonl` is stricter, see Review.)
 - Reports: `<stateDir>/lanes/<key>.reports.jsonl`, lines `{at, kind, text}` with
   `kind: milestone|partial|blocker|question|halted|done`. `report(key, kind, text)` appends (fsync) and returns
   the display line `[REPORT] <key> | <kind> | <text>`; it also bumps the lane's `lastActivityAt` when
@@ -188,8 +194,11 @@ callers decide inside `change` on the fresh lane, never on a copy read earlier.
   which then ends with a line `[2 lines left out: 1 secret, 1 email]`, and over everything "Runbooks" writes.
 - Checkpoints: `<stateDir>/lanes/<key>.checkpoints.jsonl`, lines
   `{at, step, result, evidence: string[], remoteEffects: string[]}`. `checkpoint(...)` is idempotent:
-  a line whose `step` already exists is accepted silently when `result` and `evidence` are identical and
-  refused (`CheckpointConflict`) otherwise. `checkpoints(key)` lists them.
+  a line whose `step` already exists is accepted silently when `result`, `evidence` and `remoteEffects` are identical
+  and refused (`CheckpointConflict`, exit 1, nothing written) otherwise. So is a remote effect that another step of the
+  lane has recorded in the same words: each is named so that it is told apart (commit, address, id). The command
+  also refuses a blank entry and arguments left over after the key, as in `--remote-effect A B`.
+  `checkpoints(key)` lists them.
 - Worklog: `<stateDir>/worklog.jsonl`, lines are events
   `{at, op: "add"|"note"|"close", id, title?, source?, text?, result?}`; the current view folds the
   events. Ids are 8 hex chars from a counter+time hash. `worklogAdd(title, source)`,
@@ -689,12 +698,13 @@ still works as `--thread` beside `--to`.
 
 - `sync [--all] [--write]`: table `key | pane | agent_status | session | status | thread` of the lanes that
   are not closed; the session as in "numaru sessions". Closed lanes are only counted (`CLOSED_LANES <n>`),
-  `--all` lists them with their recorded session. Then the drift: `VANISHED <key>` for a missing pane,
+  `--all` lists them with their recorded session. Then the drift: `LANE_UNREADABLE <key> <why>`,
+  `VANISHED <key>` for a missing pane,
   `SESSION_CHANGED <key> <recorded> -> <found>`, and `UNREGISTERED <pane> session=<id|-> title=<title|->` for
   agent panes (in the watched workspaces, not ignored, not the lead) that no open lane owns. Only `--write`
   changes anything: it records the session ids found and prints `SESSION_SAVED <key> <id>` for each new one.
 - `boot`: read-only after a restart: config and state paths, lane table with last report per lane that is not closed,
-  pending claims with their age (`CLAIM <key> <n>m`, `PARTIAL <key> P/N <n>m[ held: <reason>]`), and the `sync` drift lines. Exit 1 when state or config is unreadable.
+  pending claims with their age (`CLAIM <key> <n>m`, `PARTIAL <key> P/N <n>m[ held: <reason>]`), and the `sync` drift lines. Exit 1 when state, config or a lane file is unreadable.
 - `catalog [cmd]`: list commands or print one usage block.
 
 ## CLI contract
@@ -703,7 +713,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell o
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
 (`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
 `DISTILL`, `DISTILL_*`, `CANDIDATE`, `RUNBOOK`, `RUNBOOK_*`, `FAMILY`, `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `REVIEW_WITHDRAWN`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
-`SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
+`SIGNAL OK/FAIL`, `LANE_*`, `TORN_LINE`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
 `HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,
 `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`, `PAUSED`,

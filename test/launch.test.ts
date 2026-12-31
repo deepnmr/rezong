@@ -599,3 +599,15 @@ test("reopen --dry-run shows the text and the argv and changes nothing", async (
   expect((await registry.read("alpha"))?.status).toBe("closed");
   expect(existsSync(join(config.stateDir, "lanes", "alpha.reopen.md"))).toBe(false);
 });
+
+test("launch does not write over a lane file it cannot read", async () => {
+  const { deps, world, briefFile, stateDir } = setup();
+  mkdirSync(join(stateDir, "lanes"), { recursive: true });
+  const path = join(stateDir, "lanes", "alpha.json");
+  writeFileSync(path, '{"key":"alpha",');
+  const { lines, code } = await launchLane(deps, baseInput(briefFile));
+  expect(code).toBe(1);
+  expect(lines[0]).toStartWith("lane alpha is unreadable: ");
+  expect(await Bun.file(path).text()).toBe('{"key":"alpha",');
+  expect(world.tabsCreated).toEqual([]);
+});

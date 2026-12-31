@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { Worklog } from "../src/worklog.ts";
 import { withState } from "./fakes.ts";
@@ -65,6 +67,13 @@ describe("Worklog", () => {
     await worklog.close(closed.id, "done", T0 + 1000);
     expect((await worklog.list(true)).map((entry) => entry.id)).toEqual([open.id]);
     expect((await worklog.list(false)).map((entry) => entry.id)).toEqual([open.id, closed.id]);
+  });
+
+  test("an entry after a torn line is kept", async () => {
+    const first = await worklog.add("one", "slack", T0);
+    appendFileSync(join(state.config.stateDir, "worklog.jsonl"), '{"at":"20');
+    const second = await worklog.add("two", "slack", T0);
+    expect((await worklog.list(true)).map((entry) => entry.id)).toEqual([first.id, second.id]);
   });
 
   test("find matches title or notes, case-insensitively", async () => {

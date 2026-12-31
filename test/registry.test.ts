@@ -45,7 +45,17 @@ describe("Registry", () => {
     expect(await registry.read("ghost")).toBeNull();
   });
 
-  test("list sorts by key and skips corrupt files", async () => {
+  test("a lane file that holds no lane is an error by name, not a missing lane", async () => {
+    const registry = new Registry(state.config.stateDir);
+    await registry.write(lane("alpha"));
+    for (const content of ['{"key":"al', "", "null", "{}"]) {
+      writeFileSync(join(state.config.stateDir, "lanes", "alpha.json"), content);
+      await expect(registry.read("alpha")).rejects.toThrow("lane alpha is unreadable");
+      await expect(registry.update("alpha", (fresh) => fresh)).rejects.toThrow("lane alpha is unreadable");
+    }
+  });
+
+  test("list sorts by key and skips corrupt files, which scan names", async () => {
     const registry = new Registry(state.config.stateDir);
     await registry.write(lane("zeta"));
     await registry.write(lane("alpha"));
@@ -53,6 +63,7 @@ describe("Registry", () => {
     writeFileSync(join(state.config.stateDir, "lanes", "broken.json"), "{not json");
     const keys = (await registry.list()).map((item) => item.key);
     expect(keys).toEqual(["alpha", "mid", "zeta"]);
+    expect((await registry.scan()).unreadable.map(({ key }) => key)).toEqual(["broken"]);
   });
 
   test("list on a missing state dir is empty", async () => {

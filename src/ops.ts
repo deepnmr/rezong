@@ -28,7 +28,7 @@ const orDash = (text: string | undefined): string => (text === undefined || text
 
 /**
  * The sync table, one row per lane that is not closed (`all` adds the closed ones), then the drift:
- * lanes whose pane is gone, lanes whose pane moved to another session, and watched agent panes no
+ * lane files that cannot be read, lanes whose pane is gone, lanes whose pane moved to another session, and watched agent panes no
  * open lane owns. Nothing is changed unless `write` is set, which records the sessions found.
  */
 export const syncLines = async (
@@ -36,7 +36,7 @@ export const syncLines = async (
   options: { write?: boolean; all?: boolean } = {},
 ): Promise<string[]> => {
   const { config, registry } = deps;
-  const lanes = await registry.list();
+  const { lanes, unreadable } = await registry.scan();
   const open = lanes.filter((lane) => lane.status !== "closed");
   const panes = await deps.herdr.panes();
   const agents = await deps.herdr.agents();
@@ -63,6 +63,7 @@ export const syncLines = async (
       drift.push(`SESSION_SAVED ${lane.key} ${session}`);
   }
   if (options.all !== true && lanes.length > open.length) lines.push(`CLOSED_LANES ${lanes.length - open.length}`);
+  lines.push(...unreadable.map(({ key, message }) => `LANE_UNREADABLE ${key} ${message}`));
   lines.push(...drift);
 
   const owned = new Set(open.map((lane) => lane.pane));
@@ -81,7 +82,7 @@ export const syncLines = async (
 /**
  * The read-only boot summary after a restart: config and state paths, the sync
  * table, the last report of each lane that is not closed, and pending claims with their age in minutes.
- * Code 1 when the state dir (or anything under it) is unreadable.
+ * Code 1 when the state dir or a lane file is unreadable.
  */
 export const bootLines = async (deps: OpsDeps): Promise<{ lines: string[]; code: 0 | 1 }> => {
   const lines = [`CONFIG ${deps.configPath}`, `STATE ${deps.config.stateDir}`];
@@ -116,5 +117,5 @@ export const bootLines = async (deps: OpsDeps): Promise<{ lines: string[]; code:
     lines.push(`ERROR ${error instanceof Error ? error.message : String(error)}`);
     return { lines, code: 1 };
   }
-  return { lines, code: 0 };
+  return { lines, code: lines.some((line) => line.startsWith("LANE_UNREADABLE ")) ? 1 : 0 };
 };

@@ -257,7 +257,7 @@ as well, but nothing they print reaches the lead. The monitors end with the lead
 offers to restore them when the session is resumed, otherwise start them again. If `monitor` refuses
 because of a running read-only helper, wait for the helper first.
 
-Check the whole setup with `rezong boot` (read-only summary; exit 1 when state or config
+Check the whole setup with `rezong boot` (read-only summary; exit 1 when state, config or a lane file
 is unreadable) and `rezong sync` (lane table plus the drift lines `VANISHED`, `SESSION_CHANGED` and
 `UNREGISTERED`; `--write` records the session ids it found).
 

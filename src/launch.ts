@@ -47,7 +47,7 @@ export const assembleBrief = (
     "Rezong checks these signals itself, at the moment of closing. One that does not hold keeps the lane open.",
     "",
     `Tell the lead about progress and problems: ${cli} report ${input.key} --kind milestone|partial|blocker|question|halted|done --text "..."`,
-    `Write down every step you finish: ${cli} checkpoint ${input.key} --step <id> --result <text> --evidence <path-or-url>, and --remote-effect <what> for everything it pushed, sent, published or changed elsewhere.`,
+    `Write down every step you finish: ${cli} checkpoint ${input.key} --step <id> --result <text> --evidence <path-or-url>, and --remote-effect <what> once for each thing it pushed, sent, published or changed elsewhere, named so that it is told apart from the others (commit, address, id).`,
     `After a restart, ${cli} checkpoints ${input.key} shows what is already done: whatever it lists as pushed, sent or published must not happen twice.`,
     `Before every claim write your report anew, as JSON, to ${reportPath(deps.config.stateDir, input.key)}: ${reportShape(input.key)}. externalEffects is true as soon as anything outside your own files was changed (pushed, sent, published, paid, deleted); ownerDecisions lists what only the owner can decide.`,
     `Before you claim, check every signal yourself. Once all of them hold, say so with: ${cli} claim-done ${input.key} --evidence "..." (once for each thing you can show)`,
@@ -100,7 +100,12 @@ const validate = async (
 ): Promise<{ errors: string[] } | { briefText: string }> => {
   const errors: string[] = [];
   if (!validKey(input.key)) errors.push(`invalid lane key "${input.key}"`);
-  else if ((await registry.read(input.key)) !== null) errors.push(`lane "${input.key}" is already registered`);
+  else {
+    // An unreadable file is still somebody's lane; writing over it would lose what can be saved of it.
+    const taken = await registry.read(input.key).catch((error: Error) => error);
+    if (taken instanceof Error) errors.push(taken.message);
+    else if (taken !== null) errors.push(`lane "${input.key}" is already registered`);
+  }
   let briefText = "";
   try {
     briefText = await readFile(input.brief, "utf8");

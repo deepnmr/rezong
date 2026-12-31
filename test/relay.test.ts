@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { watchLoop, watchPass, type FlowDeps } from "../src/flow.ts";
@@ -155,6 +155,19 @@ test("reports that cannot be kept fail the watch tick, but the claims are still 
   const printed: string[] = [];
   await expect(watchPass({ ...deps, config: state.config }, (line) => printed.push(line))).rejects.toThrow();
   expect(printed[1]).toStartWith("LANE_DONE_CLAIMED alpha ");
+});
+
+test("watch names an unreadable lane file once, and still follows the other lanes", async () => {
+  await deps.registry.write(lane("alpha"));
+  await deps.journal.report("alpha", "milestone", "half", T0);
+  writeFileSync(join(state.config.stateDir, "lanes", "beta.json"), "{");
+  const printed: string[] = [];
+  const sight = { missed: 0 };
+  for (let tick = 0; tick < 2; tick++)
+    await watchPass({ ...deps, config: state.config }, (line) => printed.push(line), sight);
+  expect(printed).toHaveLength(2);
+  expect(printed[0]).toStartWith("LANE_UNREADABLE beta ");
+  expect(printed[1]).toBe("REPORT alpha | milestone | half");
 });
 
 describe("redact", () => {

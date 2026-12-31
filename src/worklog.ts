@@ -1,5 +1,7 @@
-import { open, mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+
+import { appendSynced, readJsonl } from "./journal.ts";
 
 type WorklogEvent = {
   at: string;
@@ -41,34 +43,13 @@ export class Worklog {
     this.path = join(stateDir, "worklog.jsonl");
   }
 
-  private async events(): Promise<WorklogEvent[]> {
-    let text: string;
-    try {
-      text = await readFile(this.path, "utf8");
-    } catch {
-      return [];
-    }
-    const events: WorklogEvent[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        events.push(JSON.parse(line) as WorklogEvent);
-      } catch {
-        // Skip a line mid-write; it will parse on the next read.
-      }
-    }
-    return events;
+  private events(): Promise<WorklogEvent[]> {
+    return readJsonl<WorklogEvent>(this.path);
   }
 
   private async append(event: WorklogEvent): Promise<void> {
     await mkdir(this.stateDir, { recursive: true });
-    const fd = await open(this.path, "a");
-    try {
-      await fd.write(`${JSON.stringify(event)}\n`);
-      await fd.sync();
-    } finally {
-      await fd.close();
-    }
+    await appendSynced(this.path, JSON.stringify(event));
   }
 
   private fold(events: readonly WorklogEvent[]): WorklogEntry[] {

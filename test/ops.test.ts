@@ -207,3 +207,15 @@ test("boot names lanes that claimed a part, and why watch left them", async () =
   await deps.registry.write(makeLane({ status: "partial-claimed", partial }));
   expect((await bootLines(deps)).lines).toContain("PARTIAL k1 3/5 7m held: it made no progress");
 });
+
+test("boot and sync name a lane file they cannot read, and boot fails", async () => {
+  const deps = makeDeps(newWorld());
+  await deps.registry.write(makeLane());
+  const path = join(deps.config.stateDir, "lanes", "k2.json");
+  writeFileSync(path, '{"key":"k2",');
+  const { lines, code } = await bootLines(deps);
+  expect(code).toBe(1);
+  expect(lines.find((line) => line.startsWith("LANE_UNREADABLE"))).toStartWith(`LANE_UNREADABLE k2 lane k2 is unreadable: ${path}: `);
+  expect(lines).toContain("LAST k1 | none");
+  expect((await syncLines(deps)).some((line) => line.startsWith("LANE_UNREADABLE k2 "))).toBe(true);
+});

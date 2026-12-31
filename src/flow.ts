@@ -316,6 +316,10 @@ export const watchPass = async (
   sight: LeadSight = { missed: 0 },
 ): Promise<string[]> => {
   try {
+    const { unreadable } = await deps.registry.scan();
+    for (const { key, message } of unreadable)
+      if (!sight.namedUnreadable?.includes(key)) print(`LANE_UNREADABLE ${key} ${message}`);
+    sight.namedUnreadable = unreadable.map(({ key }) => key);
     await watchInbox(deps, print, sight);
   } finally {
     for (const line of await watchTick(deps, deps.clock.now())) print(line);

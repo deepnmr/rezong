@@ -77,6 +77,17 @@ export type Lane = {
 
 export const REOPENED_NOTE = "reopened";
 
+/** A lane file that is there but holds no lane, so that nobody takes the lane for one that never was. */
+export class UnreadableLane extends Error {
+  constructor(
+    readonly key: string,
+    path: string,
+    why: string,
+  ) {
+    super(`lane ${key} is unreadable: ${path}: ${why.replace(/\s+/g, " ")}`);
+  }
+}
+
 /** Lane keys: lowercase alnum start, then alnum or dash, 1..64 chars, never "lead". */
 export const validKey = (key: string): boolean =>
   /^[a-z0-9][a-z0-9-]{0,63}$/.test(key) && key !== "lead";
@@ -191,32 +202,49 @@ export class Registry {
     await rename(tmp, target);
   }
 
-  async read(key: string): Promise<Lane | null> {
+  /** Null when there is no such lane; `UnreadableLane` when there is a file for it that cannot be read. */
+  read(key: string): Promise<Lane | null> {
+    return this.load(key);
+  }
+
+  private async load(key: string): Promise<Lane | null> {
+    const path = join(this.lanesDir, `${key}.json`);
     try {
-      const text = await readFile(join(this.lanesDir, `${key}.json`), "utf8");
-      return JSON.parse(text) as Lane;
-    } catch {
-      return null;
+      const lane = JSON.parse(await readFile(path, "utf8")) as Lane | null;
+      if (typeof lane?.key !== "string") throw new Error("it holds no lane");
+      return lane;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new UnreadableLane(key, path, error instanceof Error ? error.message : String(error));
     }
   }
 
   async list(): Promise<Lane[]> {
+    return (await this.scan()).lanes;
+  }
+
+  async scan(): Promise<{ lanes: Lane[]; unreadable: UnreadableLane[] }> {
     let names: string[];
     try {
       names = await readdir(this.lanesDir);
-    } catch {
-      return [];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { lanes: [], unreadable: [] };
+      throw error;
     }
     const lanes: Lane[] = [];
+    const unreadable: UnreadableLane[] = [];
     for (const name of names.filter((item) => item.endsWith(".json")).sort()) {
       try {
-        const text = await readFile(join(this.lanesDir, name), "utf8");
-        lanes.push(JSON.parse(text) as Lane);
-      } catch {
-        // Tolerate unparsable or vanished files; a lane mid-write shows up next time.
+        // Lanes are renamed into place, so a file is never seen half written; a vanished one is null.
+        const lane = await this.load(name.slice(0, -".json".length));
+        if (lane) lanes.push(lane);
+      } catch (error) {
+        if (!(error instanceof UnreadableLane)) throw error;
+        unreadable.push(error);
       }
     }
-    return lanes.sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+    lanes.sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+    return { lanes, unreadable };
   }
 
   /**

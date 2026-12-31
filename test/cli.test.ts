@@ -99,6 +99,24 @@ test("report, checkpoint and checkpoints round-trip on the state dir", async () 
   expect(parsed.evidence).toEqual(["e1"]);
 });
 
+test("checkpoint refuses a second value behind --remote-effect instead of dropping it", async () => {
+  register("k1");
+  const extra = await run("checkpoint", "k1", "--step", "s", "--result", "ok", "--remote-effect", "push a", "mail b");
+  expect(extra.code).toBe(1);
+  expect(extra.err).toContain('unexpected "mail b"');
+  const blank = await run("checkpoint", "k1", "--step", "s", "--result", "ok", "--remote-effect", " ");
+  expect(blank.err).toContain("--remote-effect is blank");
+  expect((await run("checkpoints", "k1")).out).toBe("");
+});
+
+test("a torn line is told of on stderr where the output is data", async () => {
+  register("k1");
+  writeFileSync(join(dir, "state", "lanes", "k1.checkpoints.jsonl"), '{"step":"s1"}\n{"step":');
+  const list = await run("checkpoints", "k1");
+  expect(list.out).toBe('{"step":"s1"}\n');
+  expect(list.err).toMatch(/^TORN_LINE \S+k1\.checkpoints\.jsonl:2\n$/);
+});
+
 test("claim-done keeps every --evidence and refuses a blank one", async () => {
   const file = register("k1");
   for (const blank of [["--evidence", "  "], ["--evidence", "sha abc", "--evidence", ""]]) {

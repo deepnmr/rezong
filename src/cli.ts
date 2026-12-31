@@ -12,7 +12,7 @@ import { claimDone, closeLane, objectDone, watchLoop, type FlowDeps } from "./fl
 import { heavyStatus, runHeavy, type HeavyDeps } from "./heavy.ts";
 import { Herdr } from "./herdr.ts";
 import { inboxCommand } from "./inbox.ts";
-import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
+import { CheckpointConflict, Journal, onTornLine, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
 import {
@@ -250,6 +250,9 @@ const main = async (argv: string[]): Promise<number> => {
 
   const callerPane = process.env["HERDR_PANE_ID"];
 
+  const outputIsForTheLead = cmd === "watch" || cmd === "freshness" || cmd === "boot";
+  onTornLine((line) => (outputIsForTheLead ? console.log(line) : console.error(line)));
+
   const messengerDeps: MessengerDeps = {
     http: fetchHttp,
     clock,
@@ -445,6 +448,10 @@ const main = async (argv: string[]): Promise<number> => {
         },
         allowPositionals: true,
       });
+      if (positionals.length > 1)
+        throw new UsageError(
+          `${cmd}: unexpected "${positionals[1]}": give --evidence and --remote-effect once for each entry\n${usageOf(cmd)}`,
+        );
       const step = need(cmd, values.step, "step");
       const lane = await registry.find(positionals[0], callerPane);
       if (typeof lane === "string") return emit({ lines: [`CHECKPOINT_REFUSED ${lane}`], code: 1 });
@@ -454,8 +461,8 @@ const main = async (argv: string[]): Promise<number> => {
           {
             step,
             result: need(cmd, values.result, "result"),
-            evidence: values.evidence ?? [],
-            remoteEffects: values["remote-effect"] ?? [],
+            evidence: values.evidence ? filled(cmd, values.evidence, "evidence") : [],
+            remoteEffects: values["remote-effect"] ? filled(cmd, values["remote-effect"], "remote-effect") : [],
           },
           clock.now(),
         );

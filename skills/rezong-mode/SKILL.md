@@ -154,8 +154,8 @@ them, and you never learn that a lane claimed, asked or failed.
 
 | command | pattern | what wakes you |
 |---|---|---|
-| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_PARTIAL_*`, `LANE_CONTINUED`, `LANE_CONTINUE_WAITS`, `LANE_CHECK_FAIL`, `PROMPT_FAIL`, `HOOK_FAIL`, `HOOK_NOTE`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
-| `rezong freshness --loop 5` | `^[LNPT]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL`, `PAUSED_BUT_WORKING`, `TICK_FAIL` |
+| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_PARTIAL_*`, `LANE_CONTINUED`, `LANE_CONTINUE_WAITS`, `LANE_CHECK_FAIL`, `LANE_UNREADABLE`, `TORN_LINE`, `PROMPT_FAIL`, `HOOK_FAIL`, `HOOK_NOTE`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
+| `rezong freshness --loop 5` | `^[LNPT]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL`, `PAUSED_BUT_WORKING`, `TORN_LINE`, `TICK_FAIL` |
 | `rezong dead-panes --loop 5` | `^[DUT]` | `DEAD_PANE`, `UNKNOWN_PANE`, `TICK_FAIL` |
 | `rezong guard --loop 5` | `^[HT][OI]` | `HOST_GUARD`: host load, memory, disk or pane-count alert, and its end; `TICK_FAIL` |
 | `rezong inbound <platform> --loop` | `^INBOUND[ _][tdsER]` | the owner's message, the original it replies to, or a poll error; one for each messenger in use |
@@ -168,7 +168,9 @@ numaru's patterns take literals, dots, anchors and character classes only: no `|
 - Act on a line in the turn it wakes you: relay a report, answer a question or ask the owner, look
   at a claim before its window closes, look into `LANE_NOT_DONE`, `LANE_PARTIAL_HELD`, `LOST` and `DEAD_PANE`. After
   `HOOK_FAIL` post the result yourself; after `HOOK_NOTE` the text is posted and only the mark on the thread is
-  missing. `TICK_FAIL` names a cause to fix; the command itself goes on.
+  missing. `TICK_FAIL` names a cause to fix; the command itself goes on. `LANE_UNREADABLE` is a
+  lane nothing follows until its file is mended, `TORN_LINE` a report or step that was lost while it was written: ask the
+  lane, and tell the owner when neither can be cleared up.
 
 ## Standing rules
 
