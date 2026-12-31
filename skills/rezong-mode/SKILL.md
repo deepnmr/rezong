@@ -34,6 +34,8 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
    `rezong thread <platform> create --to CHAT --name TITLE`. What it prints is the thread's ref,
    `<platform>:<channel>/<thread>`: the same ref stands in `thread=` of an `INBOUND` line and in the table of
    `rezong sync`, and every `--thread REF` takes it as it is. (Telegram lanes from before show `<chat>:<topic>`.)
+   On Discord `inbound` reads only the channels and threads listed in the config: ask the owner to answer in the
+   channel, or add the new thread to `inbound.discord.channels` and start `inbound` again.
 2. **Small things the lead does itself, at once**: a question, a lookup, anything that is over
    after a few tool calls. No lane, no brief. When it turns out to be longer, stop and give it
    to a lane: while the lead works, nobody answers the owner.
@@ -140,7 +142,7 @@ them, and you never learn that a lane claimed, asked or failed.
 | `rezong freshness --loop 5` | `^[LNPT]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL`, `PAUSED_BUT_WORKING`, `TICK_FAIL` |
 | `rezong dead-panes --loop 5` | `^[DUT]` | `DEAD_PANE`, `UNKNOWN_PANE`, `TICK_FAIL` |
 | `rezong guard --loop 5` | `^[HT][OI]` | `HOST_GUARD`: host load, memory, disk or pane-count alert, and its end; `TICK_FAIL` |
-| `rezong inbound <platform> --loop` | `^INBOUND[ _][tdER]` | the owner's message, the original it replies to, or a poll error; one for each messenger in use |
+| `rezong inbound <platform> --loop` | `^INBOUND[ _][tdsER]` | the owner's message, the original it replies to, or a poll error; one for each messenger in use |
 
 numaru's patterns take literals, dots, anchors and character classes only: no `|`, no groups.
 

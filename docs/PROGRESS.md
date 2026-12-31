@@ -18,8 +18,8 @@
 - 지원 런타임: herdr 전용(누마루가 herdr에 상태를 직접 보고). hc·omo-host 없음.
 - 포함: launch/adopt/reopen/tell/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
   freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord, 파일은 slack),
-  react, thread(telegram/discord), inbound telegram, transcribe 훅.
-- 미포함(로드맵): lessons, memory 노트, verify-pr, slack inbound/presence, discord presence(온라인 표시 유지), supervision 예산,
+  reply, thread-done, react, thread(telegram/discord), inbound(telegram/slack/discord), transcribe 훅.
+- 미포함(로드맵): lessons, memory 노트, verify-pr, slack·discord presence(온라인 표시 유지), supervision 예산,
   리드 하니스(up/duty/backlog/merge 게이트), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
 - 전달 경로 단순화: 텍스트 전달은 `herdr agent prompt --wait` 한 가지(화면 diff 재전송 없음).
 
@@ -44,10 +44,18 @@
 - 2026-12-30: `npm publish --tag latest` 로 rezong@2026.12.30-2 배포 완료(웹 OTP 인증).
   공개 레지스트리에서 `bun add -g rezong` 설치와 rezong/dori bin 동작 확인.
   주의: bin 경로에 `./` 접두사가 있으면 npm 이 bin 을 제거한다(접두사 없이 적을 것).
-- slack/discord 실연동과 telegram inbound 실연동은 토큰 없이 단위시험만.
+- slack/discord 실연동과 inbound 실연동(세 플랫폼)은 토큰 없이 단위시험만.
 - 로드맵(위 '미포함' 항목)과 hc 지원은 후속.
 - Discord 온라인 표시(R31-76)는 일부러 미뤘다. 지금은 REST 로 보내기만 하므로 봇이 오프라인으로 보인다. 켜 두려면
-  Gateway(WebSocket) 연결과 heartbeat 를 계속 유지해야 하니, Discord 받기를 만들 때 같은 연결로 함께 한다.
+  Gateway(WebSocket) 연결과 heartbeat 를 계속 유지해야 한다. Discord 받기(R32-31)는 REST 로 만들어 함께 쓸 연결이
+  없으므로, 온라인 표시만을 위해 연결을 유지할지는 따로 정한다.
+- Slack 사용자 토큰의 Threads 보기와 안 읽은 DM(R32-33)은 하지 않기로 했다. 공개되지 않은 API 라 예고 없이 바뀔 수 있고,
+  브라우저 쿠키(그 사람의 로그인 전체)가 있어야 하는데 setup.md 는 그것을 권하지 않는다. 봇 토큰으로 채널과 레종이 쓴
+  스레드를 읽는 것(R32-32)으로 대신하고, 주인 자신의 토큰이면 받기를 거부한다. DM 은 그 대화의 id(`D...`)를
+  `inbound.slack.channels` 에 적으면 읽는다.
+- Discord 받기는 설정에 적은 채널과 스레드만 읽는다. `thread discord create` 로 연 스레드의 답글은 그 스레드를 설정에
+  적기 전에는 오지 않는다. Slack 처럼 쓴 스레드를 따라가게 할지는 정할 일이다.
+- 스레드 주소·reply·thread-done·Slack/Discord 받기(R32-28~34, 38, 39)는 가짜 fetch 와 이 컴퓨터의 대역 서버로만 시험했다.
 - 2026.12.30-3: herdr 가 누마루 창에 `agent prompt` 를 거부(`agent_not_ready`)해 object-done·pause·resume·watch·freshness 의
   글이 레인에 닿지 않던 결함을 고침. 실제 herdr 에서 object-done 전달과 일하는 레인의 pause 를 확인. 목표가 없는 레인은
   resume 뒤 스스로 이어 가지 않으므로 리드가 말을 걸어야 한다.

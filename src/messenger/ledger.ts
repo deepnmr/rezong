@@ -7,6 +7,8 @@ import type { Platform } from "./thread-ref.ts";
 /** Everything up to `after` was printed; `start` is where listening began, so what is older is no request. */
 export type Position = { start: string; after: string };
 
+export type Followed = Position & { channel: string; thread: string; at: number };
+
 /** Message ids are numbers written out (Slack's with six decimals), so a longer one is later. */
 export const later = (left: string, right: string): boolean =>
   left.length === right.length ? left > right : left.length > right.length;
@@ -66,11 +68,11 @@ export class Ledger {
       .run(this.platform, channel, thread, after, at);
   }
 
-  /** The threads in use at or after `since` (ms). */
-  threads(since: number): (Position & { channel: string; thread: string })[] {
+  /** The threads in use at or after `since` (ms), with when that was. */
+  threads(since: number): Followed[] {
     return this.db
-      .query<Position & { channel: string; thread: string }, [string, number]>(
-        `SELECT channel, thread, start, after FROM places WHERE platform = ? AND thread <> '' AND at >= ?
+      .query<Followed, [string, number]>(
+        `SELECT channel, thread, start, after, at FROM places WHERE platform = ? AND thread <> '' AND at >= ?
          ORDER BY channel, thread`,
       )
       .all(this.platform, since)

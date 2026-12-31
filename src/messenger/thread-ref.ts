@@ -24,8 +24,7 @@ const partsOf = (text: string): [Platform, RegExpExecArray | null] => {
 };
 
 /** Whether the text names its platform, and so its channel, itself. */
-export const isFullRef = (text: string | undefined): text is string =>
-  text !== undefined && /^(slack|telegram|discord):/.test(text);
+export const isFullRef = (text: string): boolean => /^(slack|telegram|discord):/.test(text);
 
 /** Reads `<platform>:<channel>[/<thread>]`, and the Telegram refs of older lanes. */
 export const parseThreadRef = (text: string): ThreadRef => {

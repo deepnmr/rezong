@@ -6,8 +6,8 @@ you install anything; ask them together and wait for the answers:
 1. What shall I be called? (SKILL.md, "Naming")
 2. Which messenger: Telegram, Slack or Discord? Telegram is the one to recommend: there `rezong` reads every topic
    and shows voice messages and edits. On Discord it reads the channels of the config, but not the threads in them
-   unless each is listed. On Slack it only sends, so the lead needs another way to read, such as a messenger tool of
-   its harness. Say this before they choose.
+   unless each is listed. On Slack it reads the channels of the config and every thread it wrote into. Say this before
+   they choose.
 
 ## 1. Install the programs
 
@@ -108,7 +108,8 @@ Key by key (defaults in parentheses):
   strings: `"inbound": { "telegram": { "owners": ["123456789"], "channels": ["-1001234567890"] } }`.
   `inbound <platform>` does not start without an owner. On Telegram no `channels` means every chat the
   owner writes in, and `"<chat>/<topic>"` is one topic. Discord needs at least one channel, or a
-  thread as `"<channel>/<thread>"`; other threads of a channel are not read.
+  thread as `"<channel>/<thread>"`; other threads of a channel are not read. Slack needs at least one
+  channel; threads `rezong` wrote into are followed without being listed.
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{key}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. These two serve every platform:
@@ -140,7 +141,7 @@ from that folder, state included, until `~/.rezong` holds a config file or a sta
 | `REZONG_CONFIG` | path of the config file (default `~/.rezong/config.json`) |
 | `REZONG_STATE_DIR` | overrides `stateDir` from the file |
 | `REZONG_LEAD_PANE` | overrides `leadPane` from the file |
-| `REZONG_SLACK_TOKEN` | Slack token for `send slack` (`--file` needs the `files:write` scope, `react` needs `reactions:write`) |
+| `REZONG_SLACK_TOKEN` | Slack token for `send slack` and `inbound slack` (`--file` needs the `files:write` scope, `react` needs `reactions:write`) |
 | `REZONG_SLACK_COOKIE` | optional `d` cookie when using a Slack user token |
 | `REZONG_TELEGRAM_TOKEN` | Telegram bot token for `send telegram` and `inbound telegram` |
 | `REZONG_TELEGRAM_OWNER_ID` | optional: one owner, instead of `inbound.telegram.owners` in the file |
@@ -183,8 +184,13 @@ Recommend the bot token unless the owner needs something only the other can do. 
 look at Slack's current page before you name a number.
 
 - Bot token: api.slack.com/apps, "Create New App", "From scratch"; under "OAuth & Permissions" add the bot scope
-  `chat:write`, plus `reactions:write` for `react` and `files:write` for `send --file`; install to the workspace; the "Bot User OAuth Token" is `REZONG_SLACK_TOKEN`. Then invite the bot
+  `chat:write`, plus `reactions:write` for `react` and `files:write` for `send --file`,
+  and to read `channels:history` (private channels `groups:history`, direct messages `im:history`); install to the workspace; the "Bot User OAuth Token" is `REZONG_SLACK_TOKEN`. Then invite the bot
   into the channel (`/invite @name`).
+- To read: the owner's member id (profile, "Copy member ID", `U...`) and the channel ids (`C...`, channel details) go
+  into `inbound.slack`. The first run of `rezong inbound slack` only notes where each channel stands; what is written
+  after it arrives. It needs a bot token, or a user token of an account of Rezong's own: with the owner's token it
+  could not tell the owner's messages from its own, and refuses.
 - User token: the same app with these scopes under the *user* scopes; the "User OAuth Token" is
   `REZONG_SLACK_TOKEN`. `REZONG_SLACK_COOKIE` is needed only for a token taken from a browser session, which
   carries the person's whole login: do not suggest it.
@@ -240,7 +246,7 @@ monitor op="command" title="rezong watch"      command="rezong watch"           
 monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNPT]"
 monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DUT]"
 monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^[HT][OI]"
-monitor op="command" title="rezong inbound"    command="rezong inbound <platform> --loop" pattern="^INBOUND[ _][tdER]"
+monitor op="command" title="rezong inbound"    command="rezong inbound <platform> --loop" pattern="^INBOUND[ _][tdsER]"
 ```
 
 The last one once for each messenger in use, with its name. In a herdr pane of their own the commands run just

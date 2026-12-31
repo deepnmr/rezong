@@ -58,6 +58,8 @@ const commands = <K extends string>(...names: K[]): Row<Partial<Record<K, readon
     return result;
   },
 });
+const objectOf = (raw: unknown): Record<string, unknown> => (isObject(raw) ? raw : {});
+
 /** Who gives orders on a platform, and where they are listened to; ids as text. */
 export type InboundSource = { owners: readonly string[]; channels: readonly string[] };
 
@@ -68,9 +70,8 @@ const idList = (raw: unknown): readonly string[] => {
 };
 const sources = <K extends string>(...names: K[]): Row<Record<K, InboundSource>> => {
   const read = (raw: unknown): Record<K, InboundSource> => {
-    const given = isObject(raw) ? raw : {};
     const entries = names.map((name) => {
-      const source = isObject(given[name]) ? given[name] : {};
+      const source = objectOf(objectOf(raw)[name]);
       return [name, { owners: idList(source["owners"]), channels: idList(source["channels"]) }];
     });
     return Object.fromEntries(entries) as Record<K, InboundSource>;

@@ -35,7 +35,7 @@ describe("Ledger", () => {
     const sender = new Ledger(state.config.stateDir, "slack");
     sender.joined("C1", "1600000000.000100", "1700000005.000100", 2);
     expect(receiver.threads(0)).toEqual([
-      { channel: "C1", thread: "1600000000.000100", start: "1700000005.000100", after: "1700000005.000100" },
+      { channel: "C1", thread: "1600000000.000100", start: "1700000005.000100", after: "1700000005.000100", at: 2 },
     ]);
     receiver.advance("C1", "", "1700000009.000100", 3);
     expect(sender.threads(0).length).toBe(1);

@@ -9,7 +9,8 @@ import { fill } from "../config.ts";
 import type { Clock, Http, Runner } from "../types.ts";
 import { UsageError } from "../usage.ts";
 import { Discord, DISCORD_API } from "./discord.ts";
-import { Slack, SLACK_API } from "./slack.ts";
+import { Ledger } from "./ledger.ts";
+import { Slack, SLACK_API, type OnPost } from "./slack.ts";
 import { Telegram, TELEGRAM_API, telegramTarget } from "./telegram.ts";
 import { formatThreadRef, isFullRef, parseThreadRef, type Platform, type ThreadRef } from "./thread-ref.ts";
 
@@ -52,13 +53,26 @@ export const apiOf = (deps: MessengerDeps, platform: "SLACK" | "TELEGRAM" | "DIS
   return given.replace(/\/+$/, "");
 };
 
-const slackOf = (deps: MessengerDeps, cmd: string): Slack =>
+/** Notes the thread of each message, for `inbound slack`. The message is out, so a failure here is only told. */
+const followThread =
+  (deps: MessengerDeps): OnPost =>
+  (channel, thread, ts) => {
+    try {
+      new Ledger(deps.stateDir, "slack").joined(channel, thread, ts, deps.clock.now());
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      deps.print(`LEDGER_FAIL slack:${channel}/${thread} ${reason.replace(/\s+/g, " ")}`);
+    }
+  };
+
+export const slackOf = (deps: MessengerDeps, cmd: string): Slack =>
   new Slack(
     deps.http,
     deps.clock,
     tokenOf(deps, cmd, "SLACK_TOKEN"),
     deps.env("SLACK_COOKIE"),
     apiOf(deps, "SLACK", SLACK_API),
+    followThread(deps),
   );
 const telegramOf = (deps: MessengerDeps, cmd: string): Telegram =>
   new Telegram(deps.http, deps.clock, tokenOf(deps, cmd, "TELEGRAM_TOKEN"), apiOf(deps, "TELEGRAM", TELEGRAM_API));
@@ -79,7 +93,7 @@ const targetOf = (
   to: string | undefined,
   thread: string | undefined,
 ): Target => {
-  if (isFullRef(thread)) {
+  if (thread !== undefined && isFullRef(thread)) {
     const ref = parseThreadRef(thread);
     if (ref.platform !== platform) throw new UsageError(`${cmd}: ${thread} is not on ${platform}`);
     return ref;

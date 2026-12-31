@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { parseCommand } from "../args.ts";
 import type { InboundSource, RezongConfig } from "../config.ts";
 import { UsageError } from "../usage.ts";
-import { apiOf, discordOf, numeric, required, tokenOf, type MessengerDeps } from "./commands.ts";
+import { apiOf, discordOf, numeric, required, slackOf, tokenOf, type MessengerDeps } from "./commands.ts";
 import { discordInbound } from "./inbound-discord.ts";
+import { slackInbound } from "./inbound-slack.ts";
 import { Ledger } from "./ledger.ts";
 import { inboundLoop, TELEGRAM_API, type TgGate } from "./telegram.ts";
 import { parseThreadRef, type Platform, type ThreadRef } from "./thread-ref.ts";
@@ -80,6 +81,16 @@ export const inboundCommand = async (
     const discord = discordOf(deps, "inbound");
     const ledger = new Ledger(deps.stateDir, platform);
     await discordInbound({ discord, ledger, clock: deps.clock, print: deps.print }, owners, places, once);
+    return 0;
+  }
+  if (platform === "slack") {
+    const owners = ownersOf(platform, sources.slack.owners);
+    const places = placesOf(platform, sources.slack.channels);
+    if (places.some(({ thread }) => thread !== undefined))
+      throw new UsageError("inbound: inbound.slack.channels takes channels only; threads rezong writes into are followed by themselves");
+    const slack = slackOf(deps, "inbound");
+    const ledger = new Ledger(deps.stateDir, platform);
+    await slackInbound({ slack, ledger, clock: deps.clock, print: deps.print }, owners, places, once);
     return 0;
   }
   throw new UsageError(`inbound: unknown platform "${platform}"\n${deps.usage}`);

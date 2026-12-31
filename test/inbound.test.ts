@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { defaultConfig, type RezongConfig } from "../src/config.ts";
-import type { MessengerDeps } from "../src/messenger/commands.ts";
+import { replyCommand, sendCommand, type MessengerDeps } from "../src/messenger/commands.ts";
 import { inboundCommand } from "../src/messenger/inbound.ts";
+import { Ledger } from "../src/messenger/ledger.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
 
 const root = mkdtempSync(join(tmpdir(), "rezong-in-"));
@@ -204,5 +205,237 @@ describe("inbound discord", () => {
     };
     await expect(inboundCommand({ ...deps, clock }, ["discord", "--loop"], config)).rejects.toThrow("end of test");
     expect(lines.map((line) => line.split(" ")[0])).toEqual(["INBOUND_ERROR", "INBOUND_START"]);
+  });
+});
+
+describe("inbound slack", () => {
+  type Msg = { ts: string; user?: string; text?: string; thread_ts?: string; [field: string]: unknown };
+  const at = (second: number): string => `17000000${String(second).padStart(2, "0")}.000100`;
+  const say = (second: number, user: string, text: string, more: object = {}): Msg => ({ ts: at(second), user, text, ...more });
+  const owner = { slack: { owners: ["U7"], channels: ["C1"] } };
+
+  /** Slack's own rules: history newest first without thread replies, replies with the opening message first, both in pages. */
+  const slackWorld = (self = "UBOT") => {
+    const messages: Record<string, Msg[]> = { C1: [] };
+    let clock = 0;
+    const paged = (found: Msg[], cursor: string | null): FakeRoute => {
+      const from = Number(cursor ?? 0);
+      const next = from + 2 < found.length ? String(from + 2) : "";
+      return { body: { ok: true, messages: found.slice(from, from + 2), response_metadata: { next_cursor: next } } };
+    };
+    const route = (url: string, init: { body?: string }): FakeRoute => {
+      const method = url.split("/").at(-1);
+      if (method === "auth.test") return { body: { ok: true, user_id: self } };
+      if (method === "chat.postMessage") {
+        const { channel, text, thread_ts } = JSON.parse(init.body ?? "") as { channel: string; text: string; thread_ts?: string };
+        const id = channel === "#general" ? "C1" : channel;
+        const made = say(++clock, self, text, { bot_id: "B1", ...(thread_ts !== undefined ? { thread_ts } : {}) });
+        (messages[id] ??= []).push(made);
+        return { body: { ok: true, channel: id, ts: made.ts } };
+      }
+      const form = new URLSearchParams(init.body);
+      const all = messages[form.get("channel") ?? ""];
+      if (all === undefined) return { body: { ok: false, error: "not_in_channel" } };
+      const isNew = ({ ts }: Msg) => ts > (form.get("oldest") ?? "");
+      const isRoot = ({ ts, thread_ts, subtype }: Msg) => thread_ts === undefined || thread_ts === ts || subtype === "thread_broadcast";
+      if (method === "conversations.history") {
+        const found = all.filter((message) => isRoot(message) && isNew(message)).reverse();
+        return form.get("limit") === "1" ? { body: { ok: true, messages: found.slice(0, 1) } } : paged(found, form.get("cursor"));
+      }
+      const root = form.get("ts");
+      const opening = all.filter(({ ts }) => ts === root);
+      return paged([...opening, ...all.filter((message) => message.thread_ts === root && message.ts !== root && isNew(message))], form.get("cursor"));
+    };
+    return { route, messages: messages["C1"] as Msg[], tick: (second: number) => (clock = second), all: messages };
+  };
+  const post = (deps: MessengerDeps, ...args: string[]) => sendCommand(deps, ["slack", "--text", "ok", ...args]);
+
+  test("new messages of the owner in the channel, oldest first; each names the thread an answer opens", async () => {
+    const world = slackWorld();
+    world.messages.push(say(1, "U7", "old"));
+    const { run } = setup(world.route, owner);
+    expect(await run("slack")).toEqual([`INBOUND_START slack:C1 after=${at(1)}`]);
+    world.messages.push(say(2, "U7", "a &lt;b&gt; &amp;amp;"), say(3, "U9", "stranger"), say(4, "U7", "", { files: [{}], subtype: "file_share" }));
+    expect(await run("slack")).toEqual([
+      `INBOUND slack mid=${at(2)} thread=slack:C1/${at(2)} | "a <b> &amp;"`,
+      "INBOUND_SKIP from U9 is not owner",
+      `INBOUND slack mid=${at(4)} thread=slack:C1/${at(4)} | "<media>"`,
+    ]);
+    expect(await run("slack")).toEqual([]);
+  });
+
+  test("replies are read in the threads rezong wrote into, by whichever command, and in no others", async () => {
+    const world = slackWorld();
+    world.messages.push(say(1, "U7", "old one"), say(2, "U7", "other old one"));
+    const { run, deps } = setup(world.route, owner);
+    await run("slack");
+    world.tick(10);
+    await post(deps, "--to", "C1", "--thread", at(1));
+    await replyCommand(deps, ["--thread", "slack:C2/1600000000.000100", "--text", "in a channel that is not watched"]);
+    await post(deps, "--to", "#general"); // opens a thread of its own, at 13, under the channel's real id
+    world.messages.push(
+      say(20, "U7", "go on", { thread_ts: at(1) }),
+      say(21, "U7", "not ours", { thread_ts: at(2) }),
+      say(22, "U7", "under yours", { thread_ts: at(13) }),
+    );
+    world.all["C2"]?.push(say(23, "U7", "there too", { thread_ts: "1600000000.000100" }));
+    expect((await run("slack")).sort()).toEqual([
+      `INBOUND slack mid=${at(20)} thread=slack:C1/${at(1)} | "go on"`,
+      `INBOUND slack mid=${at(22)} thread=slack:C1/${at(13)} | "under yours"`,
+      `INBOUND slack mid=${at(23)} thread=slack:C2/1600000000.000100 | "there too"`,
+    ]);
+    expect(await run("slack")).toEqual([]);
+  });
+
+  test("a receiver that keeps running learns of a thread written into meanwhile, and does not forget it", async () => {
+    const world = slackWorld();
+    world.messages.push(say(1, "U7", "old"));
+    const { deps, lines, config, run } = setup(world.route, owner);
+    let pass = 0;
+    const clock = {
+      now: () => 1_700_000_000_000,
+      sleep: async () => {
+        pass++;
+        if (pass === 1) {
+          world.tick(10);
+          await post(deps, "--to", "C1", "--thread", at(1)); // another process, on its own ledger
+          world.messages.push(say(20, "U7", "new in channel"), say(21, "U7", "reply", { thread_ts: at(1) }));
+        }
+        if (pass === 3) throw new Error("end of test");
+      },
+    };
+    await expect(inboundCommand({ ...deps, clock }, ["slack", "--loop"], config)).rejects.toThrow("end of test");
+    expect(lines.filter((line) => line.startsWith("INBOUND slack")).length).toBe(2);
+    world.messages.push(say(30, "U7", "later reply", { thread_ts: at(1) }));
+    expect(await run("slack")).toEqual([`INBOUND slack mid=${at(30)} thread=slack:C1/${at(1)} | "later reply"`]);
+  });
+
+  test("a reply the owner wrote before the first answer in a new thread is not lost", async () => {
+    const world = slackWorld();
+    const { run, deps } = setup(world.route, owner);
+    await run("slack");
+    world.messages.push(say(1, "U7", "do it"));
+    await run("slack");
+    world.messages.push(say(2, "U7", "and hurry", { thread_ts: at(1) }));
+    world.tick(5);
+    await post(deps, "--to", "C1", "--thread", at(1));
+    expect(await run("slack")).toEqual([`INBOUND slack mid=${at(2)} thread=slack:C1/${at(1)} | "and hurry"`]);
+  });
+
+  test("a reply also sent to the channel is told once, as part of its thread", async () => {
+    const world = slackWorld();
+    world.messages.push(say(1, "U7", "old"), say(2, "U7", "older thread"));
+    const { run, deps } = setup(world.route, owner);
+    await run("slack");
+    world.tick(5);
+    await post(deps, "--to", "C1", "--thread", at(1));
+    world.messages.push(
+      say(20, "U7", "both", { thread_ts: at(1), subtype: "thread_broadcast" }),
+      say(21, "U7", "unfollowed", { thread_ts: at(2), subtype: "thread_broadcast" }),
+    );
+    expect((await run("slack")).sort()).toEqual([
+      `INBOUND slack mid=${at(20)} thread=slack:C1/${at(1)} | "both"`,
+      `INBOUND slack mid=${at(21)} thread=slack:C1/${at(2)} | "unfollowed"`,
+    ]);
+    expect(await run("slack")).toEqual([]);
+  });
+
+  test("bots and its own account are left out; notices and messages without a sender are told as skipped", async () => {
+    const world = slackWorld("U5");
+    const { run } = setup(world.route, { slack: { owners: ["U7"], channels: ["C1"] } });
+    await run("slack");
+    world.messages.push(
+      say(1, "U7", "by an app", { bot_id: "B2" }),
+      say(2, "U5", "mine"),
+      say(3, "U7", "joined", { subtype: "channel_join" }),
+      { ts: at(4), text: "who?" },
+    );
+    expect(await run("slack")).toEqual([
+      `INBOUND_SKIP slack mid=${at(3)} is a notice (channel_join)`,
+      "INBOUND_SKIP from unknown is not owner",
+    ]);
+  });
+
+  test("a token of the owner's own account is refused: what rezong writes would come back as an order", async () => {
+    const { deps, config, lines } = setup(slackWorld("U7").route, owner);
+    await expect(inboundCommand(deps, ["slack"], config)).rejects.toThrow("the owner's own account");
+    expect(lines).toEqual([]);
+  });
+
+  test("the position is saved after the lines are out", async () => {
+    const world = slackWorld();
+    const { run, deps, config } = setup(world.route, owner);
+    await run("slack");
+    world.messages.push(say(1, "U7", "important"));
+    const dying = { ...deps, print: (line: string) => { if (line.startsWith("INBOUND slack")) throw new Error("killed"); } };
+    await inboundCommand(dying, ["slack"], config);
+    expect(await run("slack")).toEqual([`INBOUND slack mid=${at(1)} thread=slack:C1/${at(1)} | "important"`]);
+  });
+
+  test("a channel the bot is not in is an error line, and the threads are still read", async () => {
+    const world = slackWorld();
+    world.messages.push(say(1, "U7", "old"));
+    const { run, deps } = setup(world.route, { slack: { owners: ["U7"], channels: ["C404"] } });
+    world.tick(5);
+    await post(deps, "--to", "C1", "--thread", at(1));
+    world.messages.push(say(20, "U7", "reply", { thread_ts: at(1) }));
+    expect((await run("slack")).sort()).toEqual([
+      `INBOUND slack mid=${at(20)} thread=slack:C1/${at(1)} | "reply"`,
+      "INBOUND_ERROR slack:C404 slack conversations.history: not_in_channel",
+    ]);
+  });
+
+  test("a sent message stays sent when the thread cannot be noted", async () => {
+    const { deps, lines } = setup(slackWorld().route, owner);
+    writeFileSync(join(root, "a-file"), "");
+    await post({ ...deps, stateDir: join(root, "a-file") }, "--to", "C1");
+    expect(lines[0]).toStartWith("LEDGER_FAIL ");
+    expect(lines[1]).toBe(`SENT ${at(1)}`);
+  });
+
+  test("with --loop, threads quiet for a day are asked in turn, so many of them do not slow down the rest", async () => {
+    const { deps, http, config } = setup(slackWorld().route, owner);
+    const ledger = new Ledger(deps.stateDir, "slack");
+    const now = deps.clock.now();
+    for (let second = 10; second < 22; second++) ledger.joined("C1", at(second), at(second), now - 25 * 60 * 60_000);
+    ledger.joined("C1", at(30), at(30), now - 60_000);
+    ledger.joined("C1", at(31), at(31), now - 15 * 24 * 60 * 60_000);
+    const asked: string[][] = [];
+    const gaps: number[] = [];
+    const clock = {
+      now: () => now,
+      sleep: async (ms: number) => {
+        gaps.push(ms);
+        const reads = http.requests.splice(0).filter(({ url }) => url.endsWith("conversations.replies"));
+        asked.push(reads.map(({ body }) => new URLSearchParams(body).get("ts") ?? ""));
+        if (asked.length === 3) throw new Error("end of test");
+      },
+    };
+    await expect(inboundCommand({ ...deps, clock }, ["slack", "--loop"], config)).rejects.toThrow("end of test");
+    expect(asked.every((round) => round.length <= 6 && round.includes(at(30)))).toBe(true);
+    expect([...new Set(asked.flat())].sort()).toEqual([...Array.from({ length: 12 }, (_, i) => at(10 + i)), at(30)]);
+    expect(Math.max(...gaps)).toBeLessThan(12_000);
+  });
+
+  test("an uploaded file makes its thread followed as well; an edit does not", async () => {
+    const world = slackWorld();
+    world.messages.push(say(1, "U7", "old"));
+    const upload = (url: string, init: { body?: string }): FakeRoute => {
+      if (url.endsWith("files.getUploadURLExternal")) return { body: { ok: true, upload_url: "https://f/x", file_id: "F" } };
+      if (url === "https://f/x" || url.endsWith("files.completeUploadExternal")) return { body: { ok: true } };
+      if (url.endsWith("chat.update")) return { body: { ok: true, channel: "C1", ts: at(1) } };
+      return world.route(url, init);
+    };
+    const { run, deps } = setup(upload, owner);
+    await run("slack");
+    const file = join(root, "plot.png");
+    writeFileSync(file, "PNG");
+    await sendCommand(deps, ["slack", "--to", "C1", "--text", "x", "--edit", at(1)]);
+    world.messages.push(say(10, "U7", "before", { thread_ts: at(1) }));
+    expect(await run("slack")).toEqual([]);
+    deps.clock.sleep(15_000);
+    await sendCommand(deps, ["slack", "--to", "C1", "--thread", at(1), "--file", file]);
+    world.messages.push(say(20, "U7", "nice plot", { thread_ts: at(1) }));
+    expect(await run("slack")).toEqual([`INBOUND slack mid=${at(20)} thread=slack:C1/${at(1)} | "nice plot"`]);
   });
 });

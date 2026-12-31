@@ -540,6 +540,20 @@ still works as `--thread` beside `--to`.
   `INBOUND discord mid=<id> thread=<ref>[ reply=<mid>][ forward=channel:<id>] | <text>`, with `INBOUND_REPLY` before
   a reply. Bots and webhooks are left out without a line; others than the owners and Discord's own notices (someone
   joined, a thread was opened) give `INBOUND_SKIP <reason>`. A forwarded message shows the text it holds.
+- `inbound slack [--loop]` (`inbound-slack.ts`) reads the new messages of the channels in the config
+  (`conversations.history`) and the replies in every thread `rezong` wrote into (`conversations.replies`), in whatever
+  channel. `send`, `reply` and `thread-done` note the thread of each message they post, under the channel id Slack
+  answers with; a message outside a thread opens one, an uploaded file counts when it goes into a thread, an edit does
+  not count. A failure to note it prints `LEDGER_FAIL slack:<channel>/<thread> <error>` and the message counts as sent.
+  The threads are read from the file anew each round, so one that another process has just written into is followed. In
+  a thread that began after listening did, every reply is new, also those before the first answer; in an older one
+  what follows that answer. Lines: `INBOUND slack mid=<ts> thread=slack:<channel>/<ts of the thread> | <text>`; a
+  message of the channel is named as the thread an answer opens, and a reply also sent to the channel is printed once
+  when its thread is followed. Bots and the token's own account are left out without a line; others than the owners,
+  messages without a sender and notices give `INBOUND_SKIP <reason>`. A token of an owner's own account is refused
+  (`auth.test`): what `rezong` writes would come back as an order. A round comes every 5 s, or 1.5 s per place when
+  that is longer (Slack's limit). Threads quiet for a day are asked in turn, five per round, and after 14 days without
+  a word not at all, until `rezong` writes there again. The unread view and private messages of a user token are not read.
 - Positions (`ledger.ts`, `poll.ts`): how far each channel or thread was read is one row in `<stateDir>/inbound.sqlite`.
   The first look at a channel only takes the position of its newest message and prints `INBOUND_START <ref> after=<id>`,
   so nothing older counts as a request. After that the position is saved once the lines are printed: a crash in between
@@ -603,7 +617,7 @@ Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell o
 `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
-`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,
+`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `LEDGER_FAIL`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,
 `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`, `PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,
 `SESSION_SAVED`, `UNREGISTERED`).

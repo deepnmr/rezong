@@ -131,7 +131,7 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     desc: "open, rename, close or reopen a job's thread; prints THREAD <action> <ref>",
   },
   inbound: {
-    usage: "inbound <telegram|discord> [--loop]",
+    usage: "inbound <telegram|slack|discord> [--loop]",
     desc: "print what the owners write, one line per message; the position is kept in <stateDir>",
   },
   transcribe: {
