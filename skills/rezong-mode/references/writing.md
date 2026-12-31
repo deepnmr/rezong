@@ -14,12 +14,14 @@ Put one state word in front of the thread's name, in the owner's language:
 | `Stopped:` | the owner called it off |
 
 Change the word when the state changes, not with every report:
-`rezong thread <telegram|discord> rename --to CHAT --thread REF --name "Working: <title>"`. Slack threads have no
+`rezong thread <telegram|discord> rename --thread REF --name "Working: <title>"`. Slack threads have no
 name: there, begin the thread's status message, its first reply, with the word and keep editing that message.
 
-- **Finished**: write the result as the last message, set `Done:`, then close the thread with
-  `rezong thread <platform> close --to CHAT --thread REF` (in Slack nothing needs doing). Close only after
-  `LANE_CLOSED`, never on the claim.
+- **Finished**: set `Done:`, then `rezong thread-done --thread REF --text "<the result>"`: it posts the result as the
+  last message and marks the thread (Slack: a check on its first message; Telegram: the topic closes; Discord: the
+  thread is archived). Only after `LANE_CLOSED`, never on the claim. With `hooks.threadDone` set, closing the lane
+  does this already: do not post the end twice. After `MARK_FAIL` the text is out; set the mark by hand
+  (`rezong thread <platform> close --thread REF`), do not run `thread-done` again.
 - **New message in a closed thread**: open it again (`rezong thread <platform> reopen ...`), set `Working:`, and
   continue the lane with `rezong reopen <key>` (lanes.md, "Follow-up work"): the first is the thread, the second
   the lane.
@@ -27,7 +29,7 @@ name: there, begin the thread's status message, its first reply, with the word a
 ## The eyes mean "still on it"
 
 The eyes reaction (`rezong react`) says that you have seen a message and that it is not done. Take it off with
-`rezong react <platform> --to CHAT --message ID --remove` once the answer or the result is in the thread. What is
+`rezong react <platform> --thread REF --message ID --remove` once the answer or the result is in the thread. What is
 left with eyes is what the owner is still waiting for.
 
 ## An answer in parts

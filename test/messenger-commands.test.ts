@@ -3,7 +3,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "../src/messenger/commands.ts";
+import {
+  reactCommand,
+  replyCommand,
+  sendCommand,
+  threadCommand,
+  threadDoneCommand,
+  transcribeCommand,
+  type MessengerDeps,
+} from "../src/messenger/commands.ts";
 import type { ExecResult } from "../src/types.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
 
@@ -133,6 +141,148 @@ describe("send", () => {
   });
 });
 
+describe("a full thread ref", () => {
+  const tg = () => setup(() => ({ body: { ok: true, result: { message_id: 4 } } }));
+
+  test("replaces --to in send, react and thread", async () => {
+    const telegram = tg();
+    await sendCommand(telegram.deps, ["telegram", "--thread", "telegram:-100/7", "--text", "hi"]);
+    await reactCommand(telegram.deps, ["telegram", "--thread", "telegram:-100/7", "--message", "5"]);
+    await threadCommand(telegram.deps, ["telegram", "close", "--thread", "telegram:-100/7"]);
+    expect([0, 1, 2].map((at) => bodyOf(telegram.http, at))).toEqual([
+      { chat_id: "-100", text: "hi", message_thread_id: 7 },
+      { chat_id: "-100", message_id: 5, reaction: [{ type: "emoji", emoji: "\u{1F440}" }] },
+      { chat_id: "-100", message_thread_id: 7 },
+    ]);
+
+    const slack = setup(() => ({ body: { ok: true, ts: "1.2" } }));
+    await sendCommand(slack.deps, ["slack", "--thread", "slack:C2/9.9", "--text", "hi"]);
+    expect(bodyOf(slack.http)).toEqual({ channel: "C2", text: "hi", thread_ts: "9.9" });
+
+    const discord = setup(() => ({ body: { id: "55" } }));
+    await reactCommand(discord.deps, ["discord", "--thread", "discord:1/2", "--message", "8"]);
+    expect(discord.http.requests[0]?.url).toContain("/channels/2/messages/8/");
+  });
+
+  test("the hook of an older config, with --to and the platform fixed, takes it too: the ref names the chat", async () => {
+    const { deps, http } = tg();
+    await sendCommand(deps, ["telegram", "--to", "-999", "--text=hi", "--thread=telegram:-100/7", "--literal"]);
+    expect(bodyOf(http)).toEqual({ chat_id: "-100", text: "hi", message_thread_id: 7 });
+  });
+
+  test("of another platform, or without a thread where one is needed, is refused before any request", async () => {
+    const { deps, http } = tg();
+    const send = ["telegram", "--to", "7", "--text", "x"];
+    await expect(sendCommand(deps, [...send, "--thread", "slack:C1/1.2"])).rejects.toThrow("slack:C1/1.2 is not on telegram");
+    await expect(threadCommand(deps, ["discord", "close", "--thread", "discord:1"])).rejects.toThrow("names no thread");
+    await expect(sendCommand(deps, ["telegram", "--text", "x", "--thread", "-100:7"])).rejects.toThrow("--to is required");
+    expect(http.requests).toEqual([]);
+  });
+});
+
+describe("reply", () => {
+  const reply = async (body: unknown, ...args: string[]) => {
+    const made = setup(() => ({ body }));
+    expect(await replyCommand(made.deps, args)).toBe(0);
+    return made;
+  };
+
+  test("needs only the ref, on every platform and for refs of older lanes", async () => {
+    const slack = await reply({ ok: true, ts: "1.3" }, "--thread", "slack:C1/1.2", "--text", "hi");
+    expect(slack.lines).toEqual(["SENT 1.3"]);
+    expect(bodyOf(slack.http)).toEqual({ channel: "C1", text: "hi", thread_ts: "1.2" });
+    const discord = await reply({ id: "9" }, "--thread", "discord:1/2", "--text", "hi");
+    expect(discord.http.requests[0]?.url).toBe("https://discord.com/api/v10/channels/2/messages");
+    const old = await reply({ ok: true, result: { message_id: 4 } }, "--thread", "-100:7", "--text", "- hi");
+    expect(bodyOf(old.http)).toEqual({ chat_id: "-100", text: "- hi", message_thread_id: 7 });
+  });
+
+  test("--quote answers one message, and a deleted original does not stop the answer", async () => {
+    const sent = { ok: true, result: { message_id: 4 } };
+    const telegram = await reply(sent, "--thread", "telegram:77", "--text", "yes", "--quote", "5");
+    expect(bodyOf(telegram.http)).toEqual({
+      chat_id: "77",
+      text: "yes",
+      reply_parameters: { message_id: 5, allow_sending_without_reply: true },
+    });
+    const discord = await reply({ id: "9" }, "--thread", "discord:1", "--text", "yes", "--quote", "8");
+    expect(bodyOf(discord.http)).toEqual({
+      content: "yes",
+      allowed_mentions: { parse: [] },
+      message_reference: { message_id: "8", fail_if_not_exists: false },
+    });
+  });
+
+  test("what cannot work is refused before any request", async () => {
+    const { deps, http } = setup(() => ({ body: {} }));
+    const refused = async (what: string, ...args: string[]) => await expect(replyCommand(deps, args)).rejects.toThrow(what);
+    await refused("--thread is required", "--text", "x");
+    await refused("--text is required", "--thread", "slack:C1");
+    await refused("not a thread", "--thread", "general", "--text", "x");
+    await refused("Slack has no quotes", "--thread", "slack:C1/1.2", "--text", "x", "--quote", "1.2");
+    await refused("--quote must be numeric", "--thread", "telegram:7", "--text", "x", "--quote", "y");
+    await refused("$(", "--thread", "slack:C1", "--text", "$(date)");
+    expect(http.requests).toEqual([]);
+  });
+});
+
+describe("thread-done", () => {
+  const calls = (http: { requests: { url: string; method: string; body?: string }[] }) =>
+    http.requests.map(({ url, method, body }) => [method, new URL(url).pathname, JSON.parse(body ?? "null")]);
+
+  test("slack: the last text, then a check on the message that opened the thread", async () => {
+    const { deps, http, lines } = setup((url) =>
+      url.endsWith("reactions.add") ? { body: { ok: false, error: "already_reacted" } } : { body: { ok: true, ts: "1.9" } },
+    );
+    expect(await threadDoneCommand(deps, ["--thread", "slack:C1/1.2", "--text", "merged"])).toBe(0);
+    expect(calls(http)).toEqual([
+      ["POST", "/api/chat.postMessage", { channel: "C1", text: "merged", thread_ts: "1.2" }],
+      ["POST", "/api/reactions.add", { channel: "C1", timestamp: "1.2", name: "white_check_mark" }],
+    ]);
+    expect(lines).toEqual(["SENT 1.9", "THREAD_DONE slack:C1/1.2 mark=check"]);
+  });
+
+  test("telegram closes the topic and discord archives the thread, both after the text", async () => {
+    const telegram = setup(() => ({ body: { ok: true, result: { message_id: 4 } } }));
+    await threadDoneCommand(telegram.deps, ["--thread", "-100:7", "--text", "done"]);
+    expect(calls(telegram.http).map(([, path]) => path)).toEqual(["/botTG/sendMessage", "/botTG/closeForumTopic"]);
+    expect(telegram.lines[1]).toBe("THREAD_DONE telegram:-100/7 mark=closed");
+
+    const discord = setup(() => ({ body: { id: "9" } }));
+    await threadDoneCommand(discord.deps, ["--thread", "discord:1/2", "--text", "done"]);
+    expect(calls(discord.http).slice(1)).toEqual([["PATCH", "/api/v10/channels/2", { archived: true }]]);
+    expect(discord.lines[1]).toBe("THREAD_DONE discord:1/2 mark=archived");
+  });
+
+  test("a chat without a thread gets the text and no mark", async () => {
+    const { deps, http, lines } = setup(() => ({ body: { ok: true, result: { message_id: 4 } } }));
+    await threadDoneCommand(deps, ["--thread", "telegram:77", "--text", "done"]);
+    expect(http.requests.length).toBe(1);
+    expect(lines).toEqual(["SENT 4", "THREAD_DONE telegram:77 mark=none"]);
+  });
+
+  test("a failing mark is only told, after one try: the text is out, and a retry would send it twice", async () => {
+    const { deps, http, lines } = setup((url) =>
+      url.endsWith("closeForumTopic")
+        ? { status: 429, body: { ok: false, parameters: { retry_after: 60 } } }
+        : { body: { ok: true, result: { message_id: 4 } } },
+    );
+    expect(await threadDoneCommand(deps, ["--thread", "telegram:-100/7", "--text", "done"])).toBe(0);
+    expect(http.requests.length).toBe(2);
+    expect(deps.clock.now()).toBe(0);
+    expect(lines.length).toBe(2);
+    expect(lines[1]).toStartWith("MARK_FAIL telegram:-100/7 ");
+    expect(lines[1]).not.toContain("botTG");
+  });
+
+  test("a failing text is an error, and nothing is marked", async () => {
+    const { deps, http, lines } = setup(() => ({ body: { ok: false, error: "channel_not_found" } }));
+    await expect(threadDoneCommand(deps, ["--thread", "slack:C1/1.2", "--text", "x"])).rejects.toThrow("channel_not_found");
+    expect(http.requests.length).toBe(1);
+    expect(lines).toEqual([]);
+  });
+});
+
 describe("react", () => {
   test("puts the eyes on a message on each platform", async () => {
     const telegram = setup(() => ({ body: { ok: true, result: true } }));
@@ -197,7 +347,7 @@ describe("thread", () => {
   const seen = (http: { requests: { url: string; method: string; body?: string }[] }) =>
     http.requests.map(({ url, method, body }) => [method, url.split("/").slice(4).join("/"), JSON.parse(body ?? "null")]);
 
-  test("telegram: create prints the topic id that send --thread takes; rename, close, reopen", async () => {
+  test("telegram: create prints the ref that --thread takes; rename, close, reopen", async () => {
     const { deps, http, lines } = setup((url) =>
       url.endsWith("/createForumTopic")
         ? { body: { ok: true, result: { message_thread_id: 31, name: "Job" } } }
@@ -215,7 +365,7 @@ describe("thread", () => {
       ["POST", "closeForumTopic", topic],
       ["POST", "reopenForumTopic", topic],
     ]);
-    expect(lines).toEqual(["THREAD create 31", "THREAD rename 31", "THREAD close 31", "THREAD reopen 31"]);
+    expect(lines).toEqual(["THREAD create telegram:-100/31", "THREAD rename 31", "THREAD close 31", "THREAD reopen 31"]);
   });
 
   test("telegram: a ref as inbound prints it names the topic, a ref without a topic is refused", async () => {
@@ -223,7 +373,7 @@ describe("thread", () => {
     await threadCommand(deps, ["telegram", "close", "--to", "-100", "--thread", "-100:31"]);
     expect(seen(http)).toEqual([["POST", "closeForumTopic", { chat_id: "-100", message_thread_id: 31 }]]);
     expect(lines).toEqual(["THREAD close -100:31"]);
-    await expect(threadCommand(deps, ["telegram", "close", "--to", "-100", "--thread", "-100"])).rejects.toThrow("no topic");
+    await expect(threadCommand(deps, ["telegram", "close", "--to", "-100", "--thread", "-100"])).rejects.toThrow("names no thread");
   });
 
   test("discord: a public thread in the channel; close and reopen set archived", async () => {
@@ -239,7 +389,7 @@ describe("thread", () => {
       ["PATCH", "v10/channels/T9", { archived: true }],
       ["PATCH", "v10/channels/T9", { archived: false }],
     ]);
-    expect(lines[0]).toBe("THREAD create T9");
+    expect(lines[0]).toBe("THREAD create discord:C/T9");
   });
 
   test("what is missing or unknown is refused before any request", async () => {

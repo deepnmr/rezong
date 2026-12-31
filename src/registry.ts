@@ -44,7 +44,7 @@ export type Continuation = {
 export type Lane = {
   key: string;
   title: string;
-  thread?: string; // messenger thread ref, opaque to rezong
+  thread?: string; // messenger thread ref, <platform>:<channel>[/<thread>]
   brief: string; // brief path
   done: string; // done-signal text
   cwd: string;

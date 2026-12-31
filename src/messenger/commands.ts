@@ -1,4 +1,4 @@
-// The messenger commands of the CLI (`send`, `react`, `thread`, `transcribe`). HTTP, clock, runner, environment and
+// The messenger commands of the CLI (`send`, `reply`, `thread-done`, `react`, `thread`, `transcribe`). HTTP, clock, runner, environment and
 // output come in as arguments, so the whole path from argv to request is tested without a process.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -11,6 +11,7 @@ import { UsageError } from "../usage.ts";
 import { Discord, DISCORD_API } from "./discord.ts";
 import { Slack, SLACK_API } from "./slack.ts";
 import { Telegram, TELEGRAM_API, telegramTarget } from "./telegram.ts";
+import { formatThreadRef, isFullRef, parseThreadRef, type Platform, type ThreadRef } from "./thread-ref.ts";
 
 export type MessengerDeps = {
   http: Http;
@@ -64,9 +65,74 @@ const telegramOf = (deps: MessengerDeps, cmd: string): Telegram =>
 const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
   new Discord(deps.http, deps.clock, tokenOf(deps, cmd, "DISCORD_TOKEN"), apiOf(deps, "DISCORD", DISCORD_API));
 
+/** A place to write to; for Slack and Discord the ids may still be what an older caller gave, unchecked. */
+type Target = { channel: string; thread?: string };
+
+/**
+ * Where a command goes. A full ref names platform, channel and thread by itself and wins over `--to`; any other
+ * ref belongs to the channel in `--to`. An empty one, as a hook fills in for a lane without a thread, is none.
+ */
+const targetOf = (
+  deps: MessengerDeps,
+  cmd: string,
+  platform: Platform,
+  to: string | undefined,
+  thread: string | undefined,
+): Target => {
+  if (isFullRef(thread)) {
+    const ref = parseThreadRef(thread);
+    if (ref.platform !== platform) throw new UsageError(`${cmd}: ${thread} is not on ${platform}`);
+    return ref;
+  }
+  const channel = required(deps, to, `${cmd}: --to`);
+  if (platform !== "telegram") return { channel, ...(thread ? { thread } : {}) };
+  const { chat, topic } = telegramTarget(channel, thread);
+  return { channel: chat, ...(topic !== undefined ? { thread: String(topic) } : {}) };
+};
+
+const platformOf = (deps: MessengerDeps, cmd: string, name: string | undefined): Platform => {
+  const platform = required(deps, name, `${cmd}: <platform>`);
+  if (platform === "slack" || platform === "telegram" || platform === "discord") return platform;
+  throw new UsageError(`${cmd}: unknown platform "${platform}"\n${deps.usage}`);
+};
+
+/** `$(` is what is left when a shell command was quoted wrongly: the reader would get the command. */
+const refuseLeftover = (cmd: string, text: string | undefined, literal: boolean | undefined): void => {
+  if (literal !== true && text?.includes("$("))
+    throw new UsageError(`${cmd}: --text holds $(, which looks like an unexpanded shell command; add --literal if it is meant`);
+};
+
+/** Sends one text and returns its id; `edit` and `quote` are message ids. */
+const post = async (
+  deps: MessengerDeps,
+  cmd: string,
+  platform: Platform,
+  { channel, thread }: Target,
+  text: string,
+  { edit, quote }: { edit?: string | undefined; quote?: string | undefined } = {},
+): Promise<string> => {
+  const inThread = thread !== undefined ? { thread } : {};
+  if (platform === "slack") {
+    if (quote !== undefined) throw new UsageError(`${cmd}: Slack has no quotes; a reply goes into the thread`);
+    return await slackOf(deps, cmd).send(channel, text, { ...inThread, ...(edit !== undefined ? { edit } : {}) });
+  }
+  if (platform === "discord")
+    return await discordOf(deps, cmd).send(channel, text, {
+      ...inThread,
+      ...(edit !== undefined ? { edit } : {}),
+      ...(quote !== undefined ? { quote } : {}),
+    });
+  const id = await telegramOf(deps, cmd).send(channel, text, {
+    ...(thread !== undefined ? { topic: Number(thread) } : {}),
+    ...(edit !== undefined ? { edit: numeric(`${cmd}: --edit`, edit) } : {}),
+    ...(quote !== undefined ? { quote: numeric(`${cmd}: --quote`, quote) } : {}),
+  });
+  return String(id);
+};
+
 /** `send <platform> --to TARGET --text T [--thread REF] [--edit ID] [--file PATH] [--literal]` */
 export const sendCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
-  const platform = required(deps, args[0], "send: <platform>");
+  const platform = platformOf(deps, "send", args[0]);
   const { values } = parseCommand({
     args: args.slice(1),
     options: {
@@ -79,13 +145,9 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
     },
     allowPositionals: true,
   });
-  const to = required(deps, values.to, "send: --to");
+  const target = targetOf(deps, "send", platform, values.to, values.thread);
   const { edit, file } = values;
-  // A hook fills in an empty thread for a lane that has none.
-  const thread = values.thread || undefined;
-  // `$(` is what is left when a shell command was quoted wrongly: the reader would get the command.
-  if (values.literal !== true && values.text?.includes("$("))
-    throw new UsageError("send: --text holds $(, which looks like an unexpanded shell command; add --literal if it is meant");
+  refuseLeftover("send", values.text, values.literal);
   if (file !== undefined) {
     if (platform !== "slack") throw new UsageError("send: --file works on slack only");
     if (edit !== undefined) throw new UsageError("send: --file cannot be combined with --edit");
@@ -93,40 +155,77 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
     const bytes = new Uint8Array(await readFile(file));
     if (bytes.length === 0) throw new UsageError(`send: ${file} is empty`);
     const options = {
-      ...(thread !== undefined ? { thread } : {}),
+      ...(target.thread !== undefined ? { thread: target.thread } : {}),
       ...(values.text ? { text: values.text } : {}),
     };
-    deps.print(`SENT ${await slack.upload(to, { name: basename(file), bytes }, options)}`);
+    deps.print(`SENT ${await slack.upload(target.channel, { name: basename(file), bytes }, options)}`);
     return 0;
   }
   const text = required(deps, values.text, "send: --text");
-  let id: string | number;
+  deps.print(`SENT ${await post(deps, "send", platform, target, text, { edit })}`);
+  return 0;
+};
+
+/** `reply --thread REF --text T [--quote ID] [--literal]`: an answer to where the ref points, on any platform. */
+export const replyCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
+  const { values } = parseCommand({
+    args,
+    options: {
+      thread: { type: "string" },
+      text: { type: "string" },
+      quote: { type: "string" },
+      literal: { type: "boolean" },
+    },
+    allowPositionals: true,
+  });
+  const ref = parseThreadRef(required(deps, values.thread, "reply: --thread"));
+  const text = required(deps, values.text, "reply: --text");
+  refuseLeftover("reply", text, values.literal);
+  deps.print(`SENT ${await post(deps, "reply", ref.platform, ref, text, { quote: values.quote })}`);
+  return 0;
+};
+
+/**
+ * Marks a thread as finished and names the mark. One try only: the text before it is out, and a hook that is
+ * stopped at its time limit while a retry waits would count as failed and have the text sent again.
+ */
+const markDone = async (deps: MessengerDeps, { platform, channel, thread }: ThreadRef): Promise<string> => {
+  if (thread === undefined) return "none";
   if (platform === "slack") {
-    id = await slackOf(deps, "send").send(to, text, {
-      ...(thread !== undefined ? { thread } : {}),
-      ...(edit !== undefined ? { edit } : {}),
-    });
-  } else if (platform === "telegram") {
-    const { chat, topic } = telegramTarget(to, thread);
-    id = await telegramOf(deps, "send").send(chat, text, {
-      ...(topic !== undefined ? { topic } : {}),
-      ...(edit !== undefined ? { edit: numeric("send: --edit", edit) } : {}),
-    });
-  } else if (platform === "discord") {
-    id = await discordOf(deps, "send").send(to, text, {
-      ...(thread !== undefined ? { thread } : {}),
-      ...(edit !== undefined ? { edit } : {}),
-    });
-  } else {
-    throw new UsageError(`send: unknown platform "${platform}"\n${deps.usage}`);
+    await slackOf(deps, "thread-done").check(channel, thread);
+    return "check";
   }
-  deps.print(`SENT ${id}`);
+  if (platform === "telegram") {
+    await telegramOf(deps, "thread-done").setThreadOpen(channel, Number(thread), false, 1);
+    return "closed";
+  }
+  await discordOf(deps, "thread-done").setThreadOpen(thread, false, 1);
+  return "archived";
+};
+
+/** `thread-done --thread REF --text T [--literal]`: the last text, then the mark; only the text can fail the command. */
+export const threadDoneCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
+  const { values } = parseCommand({
+    args,
+    options: { thread: { type: "string" }, text: { type: "string" }, literal: { type: "boolean" } },
+    allowPositionals: true,
+  });
+  const ref = parseThreadRef(required(deps, values.thread, "thread-done: --thread"));
+  const text = required(deps, values.text, "thread-done: --text");
+  refuseLeftover("thread-done", text, values.literal);
+  deps.print(`SENT ${await post(deps, "thread-done", ref.platform, ref, text)}`);
+  try {
+    deps.print(`THREAD_DONE ${formatThreadRef(ref)} mark=${await markDone(deps, ref)}`);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    deps.print(`MARK_FAIL ${formatThreadRef(ref)} ${reason.replace(/\s+/g, " ")}`);
+  }
   return 0;
 };
 
 /** `react <platform> --to TARGET --message ID [--thread REF] [--remove]`: the "seen" mark on a new message. */
 export const reactCommand = async (deps: MessengerDeps, args: readonly string[]): Promise<number> => {
-  const platform = required(deps, args[0], "react: <platform>");
+  const platform = platformOf(deps, "react", args[0]);
   const { values } = parseCommand({
     args: args.slice(1),
     options: {
@@ -137,13 +236,12 @@ export const reactCommand = async (deps: MessengerDeps, args: readonly string[])
     },
     allowPositionals: true,
   });
-  const to = required(deps, values.to, "react: --to");
+  const { channel, thread } = targetOf(deps, "react", platform, values.to, values.thread);
   const message = required(deps, values.message, "react: --message");
   const act = values.remove === true ? "unreact" : "react";
-  if (platform === "slack") await slackOf(deps, "react")[act](to, message);
-  else if (platform === "telegram") await telegramOf(deps, "react")[act](to, numeric("react: --message", message));
-  else if (platform === "discord") await discordOf(deps, "react")[act](values.thread || to, message);
-  else throw new UsageError(`react: unknown platform "${platform}"\n${deps.usage}`);
+  if (platform === "slack") await slackOf(deps, "react")[act](channel, message);
+  else if (platform === "telegram") await telegramOf(deps, "react")[act](channel, numeric("react: --message", message));
+  else await discordOf(deps, "react")[act](thread ?? channel, message);
   deps.print(`${values.remove === true ? "UNREACTED" : "REACTED"} ${message}`);
   return 0;
 };
@@ -162,25 +260,29 @@ export const threadCommand = async (deps: MessengerDeps, args: readonly string[]
     options: { to: { type: "string" }, thread: { type: "string" }, name: { type: "string" } },
     allowPositionals: true,
   });
-  const to = required(deps, values.to, "thread: --to");
   const name = action === "create" || action === "rename" ? required(deps, values.name, "thread: --name") : "";
-  let id = action === "create" ? "" : required(deps, values.thread, "thread: --thread");
+  if (action === "create") {
+    const channel = required(deps, values.to, "thread: --to");
+    const thread =
+      platform === "telegram"
+        ? String(await telegramOf(deps, "thread").createThread(channel, name))
+        : await discordOf(deps, "thread").createThread(channel, name);
+    deps.print(`THREAD create ${formatThreadRef({ platform, channel, thread })}`);
+    return 0;
+  }
+  const ref = required(deps, values.thread, "thread: --thread");
+  const { channel, thread } = targetOf(deps, "thread", platform, values.to, ref);
+  if (thread === undefined) throw new UsageError(`thread: --thread names no thread, got "${ref}"`);
   if (platform === "telegram") {
     const telegram = telegramOf(deps, "thread");
-    if (action === "create") id = String(await telegram.createThread(to, name));
-    else {
-      const { chat, topic } = telegramTarget(to, id);
-      if (topic === undefined) throw new UsageError(`thread: --thread names no topic, got "${id}"`);
-      if (action === "rename") await telegram.renameThread(chat, topic, name);
-      else await telegram.setThreadOpen(chat, topic, action === "reopen");
-    }
+    if (action === "rename") await telegram.renameThread(channel, Number(thread), name);
+    else await telegram.setThreadOpen(channel, Number(thread), action === "reopen");
   } else {
     const discord = discordOf(deps, "thread");
-    if (action === "create") id = await discord.createThread(to, name);
-    else if (action === "rename") await discord.renameThread(id, name);
-    else await discord.setThreadOpen(id, action === "reopen");
+    if (action === "rename") await discord.renameThread(thread, name);
+    else await discord.setThreadOpen(thread, action === "reopen");
   }
-  deps.print(`THREAD ${action} ${id}`);
+  deps.print(`THREAD ${action} ${ref}`);
   return 0;
 };
 

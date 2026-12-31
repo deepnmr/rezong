@@ -87,7 +87,7 @@ type Receipt = {
   note?: string; hookError?: string;
 };
 type Lane = {
-  key: string; title: string; thread?: string;      // messenger thread ref, opaque to rezong
+  key: string; title: string; thread?: string;      // messenger thread ref (see Messengers)
   brief: string; done: string;                      // brief path and done-signal text
   cwd: string; model: string;
   pane: string; tab: string;                        // herdr ids
@@ -329,7 +329,8 @@ line it belongs to: `delivered`, `unconfirmed` (sent, but herdr saw no agent sta
 - `close <key> [--note TEXT]`: refuses a closed lane (`CLOSE_REFUSED <key> closed`, exit 1), else re-verifies
   every done signal live. All ok -> run `hooks.threadDone` (if set, with `{thread}`, `{key}`, `{text}` =
   redacted evidence, at most 60 s; left out when it uses `{thread}` and the lane has none; a failure prints
-  `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close), `tabClose` (an adopted lane:
+  `HOOK_FAIL <key> threadDone <exit code and output>` and does not stop the close; each `MARK_FAIL` line of a hook
+  that went well is passed on as `HOOK_NOTE <key> threadDone <line>`), `tabClose` (an adopted lane:
   `paneClose` of its own pane only, since its tab may hold others, until a `reopen` gives it a tab), status `closed`, print
   `SIGNAL OK <signal> -> <detail>` lines then `CLOSED <key> <json summary>`. Any failing signal -> print
   `SIGNAL FAIL ...`, set status `not-done`, exit 2. A lane with no live pane still verifies and closes.
@@ -497,6 +498,14 @@ API error string. Errors never show the bot token of a Telegram address.
 `REZONG_SLACK_API_URL`, `REZONG_TELEGRAM_API_URL` and `REZONG_DISCORD_API_URL` replace the addresses below (Telegram's
 without `/bot<token>`), for a proxy or a stand-in server; the tokens go there. Anything but http(s) is refused.
 
+Thread refs (`thread-ref.ts`) have one form on every platform, `<platform>:<channel>[/<thread>]`:
+`telegram:<chat>/<topic>`, `slack:<channel>/<ts of the opening message>`, `discord:<channel>/<thread>`; without the last
+part, the channel or chat itself. `inbound` and `thread create` print it, `launch --thread` stores it as it stands, the
+hooks get it as `{thread}`, and `reply`, `thread-done`, `send`, `react` and `thread` take it. The parts are ids of the
+platform's own shape; anything else is refused before a request. The refs of older Telegram lanes, `<chat>:<topic>` and
+`<chat>`, are read wherever a ref stands alone. A lone Slack or Discord thread id names no channel and is not a ref; it
+still works as `--thread` beside `--to`.
+
 - `slack.ts` (`https://slack.com/api`): `send(channel, text, {thread?, edit?})` via
   `chat.postMessage`/`chat.update` -> message `ts`; token from `REZONG_SLACK_TOKEN`, optional
   `REZONG_SLACK_COOKIE` (user token's `d` cookie) sent as a Cookie header.
@@ -505,7 +514,7 @@ without `/bot<token>`), for a proxy or a stand-in server; the tokens go there. A
   long-polls `getUpdates` (timeout 50 s) with the offset persisted at `<stateDir>/telegram-offset`
   after processing (at-least-once); only messages whose `from.id` equals `REZONG_TELEGRAM_OWNER_ID`
   (and, when set, whose chat is `REZONG_TELEGRAM_GROUP_ID` / topic `REZONG_TELEGRAM_TOPIC_ID`) print
-  `INBOUND telegram mid=<id> thread=<chat[:topic]>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>][ voice=<file id>] |
+  `INBOUND telegram mid=<id> thread=<ref>[ edited=1][ forward=<type>[:<id>]][ reply=<mid>][ voice=<file id>] |
   <text>`; others print `INBOUND_SKIP <reason>`. `<text>` is always one JSON string (`"<media>"` when
   the message has none), so a message is one line however many lines it holds. `forward=` marks a
   forwarded text with the origin's type (`user`, `hidden_user`, `chat`, `channel`) and id. A reply is
@@ -523,22 +532,30 @@ without `/bot<token>`), for a proxy or a stand-in server; the tokens go there. A
   topic?)` (`sendChatAction`) or `Discord.typing(channelId)` (`POST /channels/<id>/typing`), each one
   try without retries.
 - CLI: `send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID] [--literal]`
-  prints `SENT <id>`; an empty `--thread` counts as none. For Telegram REF is what `inbound` prints,
-  `<chat>:<topic>` or `<chat>` (its chat wins over `--to`), or a bare `<topic>`; anything else is refused
-  before sending. A positive number equal to `--to` is the chat, any other positive number a topic. Values
+  prints `SENT <id>`; an empty `--thread` counts as none. A full ref replaces `--to` and wins over it, here and in
+  `react` and `thread`; one of another platform is refused. Beside `--to`, REF may also be the thread id alone, and for
+  Telegram `<chat>:<topic>` or `<chat>` (its chat wins over `--to`); anything else is refused before sending. A positive number equal to `--to` is the chat, any other positive number a topic. Values
   that start with a dash, as Telegram group ids do, work both as `--name value` and `--name=value`, for every
   command (`src/args.ts`); only another option of the same command is not taken as the value. A text that
   holds `$(` is refused as a shell quoting mistake unless `--literal` is given; hooks, which use no shell,
   should give it. `send slack --to CHANNEL_ID --file PATH [--text T] [--thread REF]` uploads a file
   (`files.getUploadURLExternal`, the bytes to that address without the token,
   `files.completeUploadExternal`) and prints the file id; not with `--edit`, not for an empty file;
+  `reply --thread REF --text T [--quote ID] [--literal]` needs nothing but the ref and prints `SENT <id>`. `--quote`
+  answers one message (Telegram `reply_parameters`, Discord `message_reference`; a deleted original does not stop the
+  answer) and is refused on Slack;
+  `thread-done --thread REF --text T [--literal]` sends the last text (`SENT <id>`), then marks the thread: a
+  `white_check_mark` on the opening message (Slack), the topic closed (Telegram), the thread archived (Discord), or
+  nothing for a ref without a thread. It prints `THREAD_DONE <ref> mark=<check|closed|archived|none>`. A text that
+  fails is an error, exit 1, and nothing is marked. A mark that fails, after one try, prints `MARK_FAIL <ref> <error>`
+  and keeps exit 0, since the text is out and must not be sent again;
   `react <slack|telegram|discord> --to TARGET --message ID [--thread REF] [--remove]` puts the eyes reaction on a
   message (`reactions.add`, `setMessageReaction`, `PUT .../reactions/<emoji>/@me`; Slack's
   `already_reacted` counts as done; only Discord needs the thread) and prints `REACTED <id>`. With
   `--remove` it takes the reaction off (`reactions.remove`, an empty list, `DELETE`; Slack's `no_reaction` counts as
   done) and prints `UNREACTED <id>`;
   `thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]` prints
-  `THREAD <action> <id>`; REF is the same as for `send`, and the id printed by `create` is one. Telegram: `createForumTopic`,
+  `THREAD <action> <REF>`; REF is the same as for `send`, and `create` prints a full one. Telegram: `createForumTopic`,
   `editForumTopic`, `closeForumTopic`, `reopenForumTopic` (the bot needs the right to manage topics).
   Discord: a public thread in the channel, then `PATCH /channels/<thread>` with `name` or `archived`;
   Discord reopens an archived thread by itself when someone writes in it. On Slack a reply is the thread;
@@ -563,12 +580,12 @@ without `/bot<token>`), for a proxy or a stand-in server; the tokens go there. A
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes
-(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`,
+(`LAUNCHED`, `REOPENED`, `STARTUP_*`, `TOLD`, `CLAIMED`, `PARTIAL_CLAIMED`, `CLOSED`, `CLOSE_SKIPPED`, `*_REFUSED`, `HOOK_FAIL`, `HOOK_NOTE`,
 `UNPUSHED`, `WORKTREE_*`, `REVIEW_RECORDED`, `RECEIPT_REFUSED`, `GATE_*`, `MERGED`, `MERGE_*`, `TICK_FAIL`,
 `SIGNAL OK/FAIL`, `LANE_*`, `PROMPT_FAIL`, `NUDGED`, `POSTED`,
 `POST_FAIL`, `NO-REPORT`, `LOST`, `DEAD_PANE`, `UNKNOWN_PANE`, `HOST_GUARD`, `COMPUTE_*`, `CAN_LAUNCH`, `HOLD`,
-`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `UNREACTED`, `THREAD`, `[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`,
-`PAUSED`,
+`HEAVY`, `INBOUND`, `INBOUND_*`, `SENT`, `REACTED`, `UNREACTED`, `THREAD`, `THREAD_DONE`, `MARK_FAIL`,
+`[REPORT]`, `REPORT`, `INBOX`, `INBOX_*`, `PAUSED`,
 `PAUSED_BUT_WORKING`, `ESCAPE_FAIL`, `RESUMED`, `*_UNVERIFIED`, `VANISHED`, `CLOSED_LANES`, `SESSION_CHANGED`,
 `SESSION_SAVED`, `UNREGISTERED`).
 

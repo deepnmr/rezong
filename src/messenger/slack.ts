@@ -30,6 +30,11 @@ export class Slack {
     await this.call("reactions.add", { channel, timestamp: ts, name: "eyes" }, "already_reacted");
   }
 
+  /** Puts the check on the message that opened a finished thread. One try only. */
+  async check(channel: string, ts: string): Promise<void> {
+    await this.call("reactions.add", { channel, timestamp: ts, name: "white_check_mark" }, "already_reacted", 1);
+  }
+
   /** Takes the eyes off again; a message without them is fine. */
   async unreact(channel: string, ts: string): Promise<void> {
     await this.call("reactions.remove", { channel, timestamp: ts, name: "eyes" }, "no_reaction");
@@ -62,9 +67,14 @@ export class Slack {
   }
 
   /** One Web API method; `fine` names an API error that means the wish is already fulfilled. */
-  private async call<Answer>(method: string, payload: object | URLSearchParams, fine?: string): Promise<Answer> {
+  private async call<Answer>(
+    method: string,
+    payload: object | URLSearchParams,
+    fine?: string,
+    attempts?: number,
+  ): Promise<Answer> {
     const form = payload instanceof URLSearchParams;
-    const body = await request(this.http, this.clock, `${this.api}/${method}`, {
+    const init = {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.token}`,
@@ -72,7 +82,8 @@ export class Slack {
         ...(this.cookie !== undefined ? { Cookie: `d=${this.cookie}` } : {}),
       },
       body: form ? payload.toString() : JSON.stringify(payload),
-    });
+    } as const;
+    const body = await request(this.http, this.clock, `${this.api}/${method}`, init, attempts);
     const json = JSON.parse(body) as { ok?: boolean; error?: string } & Answer;
     if (json.ok !== true && (fine === undefined || json.error !== fine))
       throw new MessengerError(`slack ${method}: ${json.error ?? "unknown error"}`);

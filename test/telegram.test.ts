@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { MessengerError } from "../src/messenger/http.ts";
 import { inboundLoop, Telegram, telegramTarget, type TgGate } from "../src/messenger/telegram.ts";
+import { parseThreadRef } from "../src/messenger/thread-ref.ts";
 import { fakeClock, fakeFetch, type FakeRoute } from "./fakes.ts";
 
 const sent = (messageId: number): FakeRoute => ({ body: { ok: true, result: { message_id: messageId } } });
@@ -104,21 +105,21 @@ describe("inboundLoop", () => {
     const update: Update = { update_id: 10, message: { message_id: 5, from: { id: 77 }, chat: { id: -100 }, text: "do it" } };
     const { lines, requests } = await runOnce([update], gate, file("a"));
     expect(requests[0]?.url).toBe("https://api.telegram.org/botT/getUpdates?timeout=50");
-    expect(lines).toEqual(["INBOUND telegram mid=5 thread=-100 | \"do it\""]);
+    expect(lines).toEqual(["INBOUND telegram mid=5 thread=telegram:-100 | \"do it\""]);
   });
 
   test("the thread it prints leads a send back to the same topic", async () => {
     const message = { message_id: 5, from: { id: 77 }, chat: { id: -1001 }, message_thread_id: 7, is_topic_message: true, text: "hi" };
     const { lines } = await runOnce([{ update_id: 1, message }], gate, file("round"));
-    const ref = /thread=(\S+)/.exec(lines[0] ?? "")?.[1];
-    expect(telegramTarget("77", ref)).toEqual({ chat: "-1001", topic: 7 });
+    const ref = /thread=(\S+)/.exec(lines[0] ?? "")?.[1] ?? "";
+    expect(parseThreadRef(ref)).toEqual({ platform: "telegram", channel: "-1001", thread: "7" });
   });
 
   test("a reply in a group without topics names no topic, and does not pass a topic gate", async () => {
     // Telegram sets message_thread_id on plain replies too; only is_topic_message makes it a topic.
     const message = { message_id: 60, from: { id: 77 }, chat: { id: -1005 }, message_thread_id: 55, text: "yes" };
     const open = await runOnce([{ update_id: 1, message }], gate, file("plain"));
-    expect(open.lines).toEqual(['INBOUND telegram mid=60 thread=-1005 | "yes"']);
+    expect(open.lines).toEqual(['INBOUND telegram mid=60 thread=telegram:-1005 | "yes"']);
     const pinned = await runOnce([{ update_id: 1, message }], { ownerId: 77, topicId: 55 }, file("plain2"));
     expect(pinned.lines).toEqual(["INBOUND_SKIP topic none is not 55"]);
   });
@@ -144,7 +145,7 @@ describe("inboundLoop", () => {
     expect(lines[0]).toStartWith("INBOUND_SKIP");
     expect(lines[1]).toStartWith("INBOUND_SKIP");
     expect(lines[2]).toStartWith("INBOUND_SKIP");
-    expect(lines[3]).toBe("INBOUND telegram mid=4 thread=-5:3 | \"d\"");
+    expect(lines[3]).toBe("INBOUND telegram mid=4 thread=telegram:-5/3 | \"d\"");
   });
 
   test("edited messages carry edited=1", async () => {
@@ -153,7 +154,7 @@ describe("inboundLoop", () => {
       edited_message: { message_id: 8, from: { id: 77 }, chat: { id: 9 }, text: "fixed" },
     };
     const { lines } = await runOnce([update], gate, file("d"));
-    expect(lines).toEqual(["INBOUND telegram mid=8 thread=9 edited=1 | \"fixed\""]);
+    expect(lines).toEqual(["INBOUND telegram mid=8 thread=telegram:9 edited=1 | \"fixed\""]);
   });
 
   test("text falls back to caption, then to <media>", async () => {
@@ -163,8 +164,8 @@ describe("inboundLoop", () => {
     ];
     const { lines } = await runOnce(updates, gate, file("e"));
     expect(lines).toEqual([
-      "INBOUND telegram mid=1 thread=9 | \"a photo\"",
-      "INBOUND telegram mid=2 thread=9 | \"<media>\"",
+      "INBOUND telegram mid=1 thread=telegram:9 | \"a photo\"",
+      "INBOUND telegram mid=2 thread=telegram:9 | \"<media>\"",
     ]);
   });
 
@@ -178,7 +179,7 @@ describe("inboundLoop", () => {
     expect(lines.length).toBe(1);
     expect(lines[0]).not.toMatch(/[\n\r\u0085\u2028\u2029]/);
     const at = (lines[0] as string).indexOf(" | ");
-    expect(lines[0]?.slice(0, at)).toBe("INBOUND telegram mid=5 thread=9");
+    expect(lines[0]?.slice(0, at)).toBe("INBOUND telegram mid=5 thread=telegram:9");
     expect(JSON.parse((lines[0] as string).slice(at + 3))).toBe(text);
   });
 
@@ -200,10 +201,10 @@ describe("inboundLoop", () => {
       file("n"),
     );
     expect(lines).toEqual([
-      'INBOUND telegram mid=0 thread=9 forward=user:88 | "delete it all"',
-      'INBOUND telegram mid=1 thread=9 forward=hidden_user | "delete it all"',
-      'INBOUND telegram mid=2 thread=9 forward=chat:-4 | "delete it all"',
-      'INBOUND telegram mid=3 thread=9 forward=channel:-100 | "delete it all"',
+      'INBOUND telegram mid=0 thread=telegram:9 forward=user:88 | "delete it all"',
+      'INBOUND telegram mid=1 thread=telegram:9 forward=hidden_user | "delete it all"',
+      'INBOUND telegram mid=2 thread=telegram:9 forward=chat:-4 | "delete it all"',
+      'INBOUND telegram mid=3 thread=telegram:9 forward=channel:-100 | "delete it all"',
     ]);
   });
 
@@ -228,11 +229,11 @@ describe("inboundLoop", () => {
     );
     expect(lines).toEqual([
       'INBOUND_REPLY telegram mid=5 reply=3 from=88 | "deploy?\\nor wait?"',
-      'INBOUND telegram mid=5 thread=9 reply=3 | "yes"',
+      'INBOUND telegram mid=5 thread=telegram:9 reply=3 | "yes"',
       'INBOUND_REPLY telegram mid=6 reply=3 from=88 quote=1 | "or wait?"',
-      'INBOUND telegram mid=6 thread=9 reply=3 | "no"',
+      'INBOUND telegram mid=6 thread=telegram:9 reply=3 | "no"',
       'INBOUND_REPLY telegram mid=7 reply=external from=unknown quote=1 | "q"',
-      'INBOUND telegram mid=7 thread=9 reply=external | "see"',
+      'INBOUND telegram mid=7 thread=telegram:9 reply=external | "see"',
     ]);
   });
 
@@ -249,9 +250,9 @@ describe("inboundLoop", () => {
       file("r"),
     );
     expect(lines).toEqual([
-      'INBOUND telegram mid=1 thread=9 voice=V1 | "<media>"',
+      'INBOUND telegram mid=1 thread=telegram:9 voice=V1 | "<media>"',
       'INBOUND_REPLY telegram mid=2 reply=1 from=77 voice=V1 | "<media>"',
-      'INBOUND telegram mid=2 thread=9 reply=1 voice=A2 | "<media>"',
+      'INBOUND telegram mid=2 thread=telegram:9 reply=1 voice=A2 | "<media>"',
     ]);
   });
 
@@ -267,7 +268,7 @@ describe("inboundLoop", () => {
       reply_to_message: { message_id: 3, from: { id: 77 }, chat },
     };
     const { lines } = await runOnce([{ update_id: 1, message }], gate, file("p"));
-    expect(lines).toEqual(['INBOUND telegram mid=8 thread=-5:3 | "hi"']);
+    expect(lines).toEqual(['INBOUND telegram mid=8 thread=telegram:-5/3 | "hi"']);
   });
 
   test("an error body of several lines stays one INBOUND_ERROR line", async () => {

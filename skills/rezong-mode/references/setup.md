@@ -104,13 +104,18 @@ Key by key (defaults in parentheses):
   open; `0` switches that limit off.
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{key}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
-  close, `transcribe` (`{file}`) backs the `transcribe` command. A typical `threadReply`:
-  `["rezong", "send", "telegram", "--to", "<chat id>", "--text={text}", "--thread={thread}", "--literal"]`
+  close, `transcribe` (`{file}`) backs the `transcribe` command. These two serve every platform:
+  `"threadReply": ["rezong", "reply", "--thread={thread}", "--text={text}", "--literal"]` and
+  `"threadDone": ["rezong", "thread-done", "--thread={thread}", "--text={text}", "--literal"]`
   (the `=` keeps a text that starts with dashes in one piece; `--literal` lets a report that quotes
-  `$(` through, which `send` refuses otherwise). Give lanes the `thread=` value of the `INBOUND` line
-  as it stands, `<chat>:<topic>` or `<chat>`: `send telegram` takes both, answers in the chat the ref
-  names, and treats an empty thread as none. For a private chat `--to` must be that
-  chat's id. `freshness` posts only when the hook and the lane's thread are both set.
+  `$(` through, which is refused otherwise). Give lanes the `thread=` value of the `INBOUND` line
+  as it stands, `<platform>:<channel>/<thread>`. Lanes registered with the older Telegram form
+  `<chat>:<topic>` keep working, and so does an older hook with `send telegram --to ...`. Lanes
+  registered with a thread id alone (a Slack `ts`, a Discord thread, a Telegram topic without its chat) need the
+  older hook, which names their channel.
+  `thread-done` posts the text, then marks the thread as finished: a check on the first message (Slack), the
+  topic closed (Telegram), the thread archived (Discord). When only the mark fails, `watch` prints `HOOK_NOTE`.
+  `freshness` posts only when the hook and the lane's thread are both set.
   Local paths and pane ids in `{text}` arrive as `[path]` and `[pane]`; `rezong send` itself sends
   your text as it is.
 
@@ -202,7 +207,7 @@ rezong send telegram --to <chat id> --text "..."    # or slack / discord; prints
 
 One short message in the owner's language: your name, that you listen here (only if you really do), and one
 example of what to send. Setup of the messenger is finished when the owner has seen it **and** you have read
-their answer; `SENT` alone proves only the one direction. Now set `hooks.threadReply` as shown in step 3.
+their answer; `SENT` alone proves only the one direction. Now set `hooks.threadReply` and `hooks.threadDone` as shown in step 3.
 
 ## 6. Load the numaru layer
 

@@ -2,6 +2,7 @@ import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
 
 import type { Clock, Http } from "../types.ts";
 import { download, MessengerError, request } from "./http.ts";
+import { formatThreadRef } from "./thread-ref.ts";
 
 type TgMessage = {
   message_id: number;
@@ -35,13 +36,22 @@ export class Telegram {
     private readonly api = TELEGRAM_API,
   ) {}
 
-  /** Sends (or, with `options.edit`, edits) a message and returns its `message_id`. */
-  async send(chatId: string, text: string, options?: { topic?: number; edit?: number }): Promise<number> {
-    const edit = options?.edit;
+  /** Sends (or, with `options.edit`, edits) a message, as an answer to message `options.quote`; returns its `message_id`. */
+  async send(
+    chatId: string,
+    text: string,
+    options: { topic?: number; edit?: number; quote?: number } = {},
+  ): Promise<number> {
+    const { topic, edit, quote } = options;
     const method = edit === undefined ? "sendMessage" : "editMessageText";
     const payload =
       edit === undefined
-        ? { chat_id: chatId, text, ...(options?.topic !== undefined ? { message_thread_id: options.topic } : {}) }
+        ? {
+            chat_id: chatId,
+            text,
+            ...(topic !== undefined ? { message_thread_id: topic } : {}),
+            ...(quote !== undefined ? { reply_parameters: { message_id: quote, allow_sending_without_reply: true } } : {}),
+          }
         : { chat_id: chatId, message_id: edit, text };
     const result = await this.call<{ message_id?: number }>(method, payload);
     if (typeof result.message_id !== "number") throw new MessengerError(`telegram ${method}: no message id`);
@@ -79,8 +89,9 @@ export class Telegram {
     await this.call("editForumTopic", { chat_id: chatId, message_thread_id: topic, name });
   }
 
-  async setThreadOpen(chatId: string, topic: number, open: boolean): Promise<void> {
-    await this.call(open ? "reopenForumTopic" : "closeForumTopic", { chat_id: chatId, message_thread_id: topic });
+  async setThreadOpen(chatId: string, topic: number, open: boolean, attempts?: number): Promise<void> {
+    const method = open ? "reopenForumTopic" : "closeForumTopic";
+    await this.call(method, { chat_id: chatId, message_thread_id: topic }, attempts);
   }
 
   /** Fetches a file by the `file_id` of a message. Bots get files up to 20 MB. */
@@ -110,7 +121,7 @@ export class Telegram {
 }
 
 /**
- * Where a message goes, from `--to` and a thread ref as `inbound` prints it: `<chat>:<topic>` or `<chat>`.
+ * Where a message goes, from `--to` and a thread ref without its platform: `<chat>:<topic>` or `<chat>`.
  * A bare `<topic>` is taken too; group chats are negative and a private chat is named by `--to`, so the
  * two bare forms stay apart. The chat in the ref wins over `--to`. No ref or an empty one is no topic.
  */
@@ -200,12 +211,16 @@ const replyOf = (message: TgMessage): Reply | undefined => {
 /** The lines for one message of the owner: the original it replies to, if any, then the message. */
 const inboundLines = (message: TgMessage, edited: boolean): string[] => {
   const mid = `telegram mid=${message.message_id}`;
-  const topicId = topicOf(message);
-  const topic = topicId === undefined ? "" : `:${topicId}`;
+  const topic = topicOf(message);
+  const thread = formatThreadRef({
+    platform: "telegram",
+    channel: String(message.chat.id),
+    ...(topic !== undefined ? { thread: String(topic) } : {}),
+  });
   const reply = replyOf(message);
   const target = reply === undefined ? "" : ` reply=${reply.target}`;
   const marks = `${edited ? " edited=1" : ""}${forwardOf(message)}${target}${voiceOf(message)}`;
-  const line = `INBOUND ${mid} thread=${message.chat.id}${topic}${marks} | ${oneLine(textOf(message))}`;
+  const line = `INBOUND ${mid} thread=${thread}${marks} | ${oneLine(textOf(message))}`;
   if (reply === undefined) return [line];
   return [`INBOUND_REPLY ${mid}${target}${reply.marks} | ${oneLine(reply.text)}`, line];
 };

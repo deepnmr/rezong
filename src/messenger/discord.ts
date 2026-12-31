@@ -25,16 +25,21 @@ export class Discord {
 
   /**
    * Sends (or, with `options.edit`, edits) a message and returns its id. A Discord thread is a
-   * channel of its own, so `options.thread` takes the place of the channel in the address.
+   * channel of its own, so `options.thread` takes the place of the channel in the address. `options.quote`
+   * is the id of a message there that the new one answers.
    */
-  async send(channelId: string, text: string, options?: { thread?: string; edit?: string }): Promise<string> {
-    const edit = options?.edit;
+  async send(channelId: string, text: string, options?: { thread?: string; edit?: string; quote?: string }): Promise<string> {
+    const { edit, quote } = options ?? {};
     const messages = `/channels/${options?.thread ?? channelId}/messages`;
     const body = await this.call(
       edit === undefined ? "POST" : "PATCH",
       `${messages}${edit === undefined ? "" : `/${edit}`}`,
       // An empty parse list: the text never pings anyone, whatever @names it holds.
-      { content: text, allowed_mentions: { parse: [] } },
+      {
+        content: text,
+        allowed_mentions: { parse: [] },
+        ...(quote !== undefined ? { message_reference: { message_id: quote, fail_if_not_exists: false } } : {}),
+      },
     );
     return idOf(body, "message");
   }
@@ -49,8 +54,8 @@ export class Discord {
   }
 
   /** Closing archives the thread; Discord opens it again by itself when someone writes in it. */
-  async setThreadOpen(threadId: string, open: boolean): Promise<void> {
-    await this.call("PATCH", `/channels/${threadId}`, { archived: !open });
+  async setThreadOpen(threadId: string, open: boolean, attempts?: number): Promise<void> {
+    await this.call("PATCH", `/channels/${threadId}`, { archived: !open }, attempts);
   }
 
   /** Puts the eyes reaction on a message of a channel or thread. */

@@ -15,7 +15,16 @@ import { inboxCommand } from "./inbox.ts";
 import { CheckpointConflict, Journal, type ReportKind } from "./journal.ts";
 import { adoptLane, launchLane, reopenLane, type LaunchDeps } from "./launch.ts";
 import { runTicks } from "./loop.ts";
-import { apiOf, reactCommand, sendCommand, threadCommand, transcribeCommand, type MessengerDeps } from "./messenger/commands.ts";
+import {
+  apiOf,
+  reactCommand,
+  replyCommand,
+  sendCommand,
+  threadCommand,
+  threadDoneCommand,
+  transcribeCommand,
+  type MessengerDeps,
+} from "./messenger/commands.ts";
 import { inboundLoop, TELEGRAM_API, type TgGate } from "./messenger/telegram.ts";
 import { canLaunch, deadPanesTick, freshnessTick, guardTick, realHost, type MonitorDeps, type PaneSighting } from "./monitors.ts";
 import { bootLines, syncLines, type OpsDeps } from "./ops.ts";
@@ -107,13 +116,21 @@ const USAGE: Record<string, { usage: string; desc: string }> = {
     usage: "send <slack|telegram|discord> --to TARGET --text T [--thread REF] [--edit ID] [--literal] [--file PATH (slack)]",
     desc: "send or edit a messenger message, or upload a file to Slack; prints SENT <id>",
   },
+  reply: {
+    usage: "reply --thread REF --text T [--quote ID (telegram, discord)] [--literal]",
+    desc: "answer where a thread ref points, on any platform; prints SENT <id>",
+  },
+  "thread-done": {
+    usage: "thread-done --thread REF --text T [--literal]",
+    desc: "post the last text of a job and mark its thread as finished; prints SENT <id>, then THREAD_DONE or MARK_FAIL",
+  },
   react: {
     usage: "react <slack|telegram|discord> --to TARGET --message ID [--thread REF] [--remove]",
     desc: "put the eyes reaction on a message to show it was seen, or take it off; prints REACTED or UNREACTED <id>",
   },
   thread: {
     usage: "thread <telegram|discord> <create|rename|close|reopen> --to TARGET [--thread REF] [--name N]",
-    desc: "open, rename, close or reopen a job's thread; prints THREAD <action> <id>",
+    desc: "open, rename, close or reopen a job's thread; prints THREAD <action> <ref>",
   },
   inbound: {
     usage: "inbound telegram [--loop]",
@@ -596,6 +613,12 @@ const main = async (argv: string[]): Promise<number> => {
 
     case "send":
       return await sendCommand(messengerDeps, rest);
+
+    case "reply":
+      return await replyCommand(messengerDeps, rest);
+
+    case "thread-done":
+      return await threadDoneCommand(messengerDeps, rest);
 
     case "react":
       return await reactCommand(messengerDeps, rest);

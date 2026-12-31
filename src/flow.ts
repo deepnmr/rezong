@@ -172,7 +172,8 @@ export const closeLane = async (
   );
   if (!closed) return skipped(lines, results);
 
-  const hookError = await runThreadDone(deps, lane, lane.claim?.evidence ?? note ?? "");
+  const { error: hookError, notes } = await runThreadDone(deps, lane, lane.claim?.evidence ?? note ?? "");
+  lines.push(...notes.map((said) => `HOOK_NOTE ${key} threadDone ${said}`));
   if (hookError !== undefined) lines.push(`HOOK_FAIL ${key} threadDone ${hookError}`);
 
   let tab: Receipt["tab"] = "gone";
@@ -235,16 +236,19 @@ const userOf = async (deps: FlowDeps, lane: Lane, tree: Worktree): Promise<strin
   }
 };
 
-/** Runs `hooks.threadDone`; what went wrong, if anything. A hook that wants a thread needs a lane that has one. */
-const runThreadDone = async (deps: FlowDeps, lane: Lane, text: string): Promise<string | undefined> => {
+/**
+ * Runs `hooks.threadDone`; the error if it failed, else the `MARK_FAIL` lines of `rezong thread-done`, which nobody
+ * would see otherwise. A hook that wants a thread needs a lane that has one.
+ */
+const runThreadDone = async (deps: FlowDeps, lane: Lane, text: string): Promise<{ error?: string; notes: string[] }> => {
   const hook = deps.config.hooks.threadDone;
-  if (!hook || (!lane.thread && hook.some((argument) => argument.includes("{thread}")))) return undefined;
+  if (!hook || (!lane.thread && hook.some((argument) => argument.includes("{thread}")))) return { notes: [] };
   const ids = [lane.pane, lane.tab, deps.config.leadPane];
   const argv = fill(hook, { thread: lane.thread ?? "", key: lane.key, text: redact(text, { ids }) });
   const { code, out, err } = await deps.run(argv, { timeoutMs: HOOK_TIMEOUT_MS });
-  if (code === 0) return undefined;
+  if (code === 0) return { notes: out.split("\n").filter((line) => line.startsWith("MARK_FAIL ")) };
   const said = (err.trim() || out.trim()).replace(/\s+/g, " ").slice(-300);
-  return said === "" ? `exit ${code}` : `exit ${code}: ${said}`;
+  return { error: said === "" ? `exit ${code}` : `exit ${code}: ${said}`, notes: [] };
 };
 
 /** One watch pass: announce fresh claims, auto-close ripe ones, flag failing ones, send partly finished lanes on. */

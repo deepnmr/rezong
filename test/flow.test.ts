@@ -254,6 +254,16 @@ describe("closeLane", () => {
     expect((await registry.read("alpha"))?.status).toBe("closed");
   });
 
+  test("a mark that failed inside the threadDone hook reaches the lead, though the hook itself went well", async () => {
+    deps.config = { ...state.config, hooks: { threadDone: ["notify", "{thread}"] } };
+    world.commands["true"] = 0;
+    world.commands["notify slack:T1"] = { code: 0, out: "SENT 1.9\nMARK_FAIL slack:C1/1.2 slack: no_permission\n", err: "" };
+    await registry.write(lane("alpha"));
+    const result = await closeLane(deps, "alpha");
+    expect(result.lines[1]).toBe("HOOK_NOTE alpha threadDone MARK_FAIL slack:C1/1.2 slack: no_permission");
+    expect(result.lines[2]).not.toContain("hookError");
+  });
+
   test("without a thread, a hook that wants one is left out", async () => {
     world.commands["true"] = 0;
     const { thread: _thread, ...rest } = lane("alpha");

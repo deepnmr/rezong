@@ -31,8 +31,9 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 
 1. **One messenger thread per job.** Reply in the job's thread, never mix jobs in one thread.
    On Telegram (a group with topics) and Discord open it with
-   `rezong thread <platform> create --to CHAT --name TITLE`; the printed id is the `--thread REF`.
-   For Telegram write it as `<chat>:<id>`, the form `INBOUND` and the table of `rezong sync` show.
+   `rezong thread <platform> create --to CHAT --name TITLE`. What it prints is the thread's ref,
+   `<platform>:<channel>/<thread>`: the same ref stands in `thread=` of an `INBOUND` line and in the table of
+   `rezong sync`, and every `--thread REF` takes it as it is. (Telegram lanes from before show `<chat>:<topic>`.)
 2. **Small things the lead does itself, at once**: a question, a lookup, anything that is over
    after a few tool calls. No lane, no brief. When it turns out to be longer, stop and give it
    to a lane: while the lead works, nobody answers the owner.
@@ -93,8 +94,9 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 
 ## Answering
 
-- Mark each new message of the owner as seen: `rezong react <platform> --to CHAT --message ID`
-  (on Discord add `--thread` when it is in a thread). Take the mark off with `--remove` when what it asked is done.
+- Answer with `rezong reply --thread REF --text T`: the ref alone says where, on every platform. On Telegram and
+  Discord `--quote ID` (the `mid=`) answers one message, for a thread with several questions.
+- Mark each new message of the owner as seen: `rezong react <platform> --thread REF --message ID`. Take the mark off with `--remove` when what it asked is done.
 - Answer within a minute, if only to say what happens next.
 - While work goes on, send a short progress message at every milestone and at least every 15 minutes.
 - Otherwise stay quiet: no message without news, and none about messages that were not for you.
@@ -134,7 +136,7 @@ them, and you never learn that a lane claimed, asked or failed.
 
 | command | pattern | what wakes you |
 |---|---|---|
-| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_PARTIAL_*`, `LANE_CONTINUED`, `LANE_CONTINUE_WAITS`, `LANE_CHECK_FAIL`, `PROMPT_FAIL`, `HOOK_FAIL`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
+| `rezong watch` | `^[RLPHTW]` | `REPORT`, `LANE_DONE_CLAIMED`, `LANE_CLOSED`, `LANE_NOT_DONE`, `LANE_PARTIAL_*`, `LANE_CONTINUED`, `LANE_CONTINUE_WAITS`, `LANE_CHECK_FAIL`, `PROMPT_FAIL`, `HOOK_FAIL`, `HOOK_NOTE`, `TICK_FAIL`, `WORKTREE_*`; it also verifies and closes |
 | `rezong freshness --loop 5` | `^[LNPT]` | `LOST`, `NO-REPORT`, `NUDGED`, `POSTED`, `POST_FAIL`, `PROMPT_FAIL`, `PAUSED_BUT_WORKING`, `TICK_FAIL` |
 | `rezong dead-panes --loop 5` | `^[DUT]` | `DEAD_PANE`, `UNKNOWN_PANE`, `TICK_FAIL` |
 | `rezong guard --loop 5` | `^[HT][OI]` | `HOST_GUARD`: host load, memory, disk or pane-count alert, and its end; `TICK_FAIL` |
@@ -147,7 +149,8 @@ numaru's patterns take literals, dots, anchors and character classes only: no `|
   (`op: "list"`) and start the missing ones again.
 - Act on a line in the turn it wakes you: relay a report, answer a question or ask the owner, look
   at a claim before its window closes, look into `LANE_NOT_DONE`, `LANE_PARTIAL_HELD`, `LOST` and `DEAD_PANE`. After
-  `HOOK_FAIL` post the result yourself. `TICK_FAIL` names a cause to fix; the command itself goes on.
+  `HOOK_FAIL` post the result yourself; after `HOOK_NOTE` the text is posted and only the mark on the thread is
+  missing. `TICK_FAIL` names a cause to fix; the command itself goes on.
 
 ## Standing rules
 
@@ -202,8 +205,10 @@ Keep this in sync with `rezong catalog` (the CLI's USAGE table).
 | `can-launch` | exit 0 CAN_LAUNCH or 4 HOLD per the guard thresholds |
 | `heavy` | run a command under the heavy slot/load gate |
 | `send` | send or edit a messenger message, or upload a file to Slack; prints SENT <id> |
+| `reply` | answer where a thread ref points, on any platform; prints SENT <id> |
+| `thread-done` | post the last text of a job and mark its thread as finished; prints SENT <id>, then THREAD_DONE or MARK_FAIL |
 | `react` | put the eyes reaction on a message to show it was seen, or take it off; prints REACTED or UNREACTED <id> |
-| `thread` | open, rename, close or reopen a job's thread; prints THREAD <action> <id> |
+| `thread` | open, rename, close or reopen a job's thread; prints THREAD <action> <ref> |
 | `inbound` | long-poll owner messages; offset persists at <stateDir>/telegram-offset |
 | `transcribe` | run hooks.transcribe on a file or a Telegram voice message and print its text |
 | `catalog` | list all commands, or print one usage block |

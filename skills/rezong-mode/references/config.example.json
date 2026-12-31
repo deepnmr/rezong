@@ -29,12 +29,16 @@
   "hooks": {
     "threadReply": [
       "rezong",
-      "send",
-      "telegram",
-      "--to",
-      "-1001234567890",
-      "--text={text}",
+      "reply",
       "--thread={thread}",
+      "--text={text}",
+      "--literal"
+    ],
+    "threadDone": [
+      "rezong",
+      "thread-done",
+      "--thread={thread}",
+      "--text={text}",
       "--literal"
     ]
   }
