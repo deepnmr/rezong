@@ -11,6 +11,17 @@ const patterns = async (): Promise<Record<string, string>> => {
   return Object.fromEntries(rows.map((row) => [row[1] as string, row[2] as string]));
 };
 
+test("the done protocol has the lead hold each claim against the owner's own words", async () => {
+  const section = ((await read("SKILL.md")).split("## The done protocol")[1]?.split("\n## ")[0] ?? "").replace(/\s+/g, " ");
+  expect(section).toContain("original message");
+  expect(section).toContain("item by item");
+  expect(section).toContain("Signals that hold are not enough");
+  expect(section).toContain("one `--reason` per item");
+  const lanes = (await read("references", "lanes.md")).replace(/\s+/g, " ");
+  expect(lanes).toContain("**Request**");
+  expect(lanes).toContain("item by item");
+});
+
 describe("the monitors the lead starts", () => {
   const cases: Record<string, { wakes: string[]; silent: string[] }> = {
     watch: {

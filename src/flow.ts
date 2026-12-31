@@ -146,7 +146,8 @@ export const closeLane = async (
   if (results.some((result) => !result.ok)) return turnBack(lines, results, note);
 
   const pushedCommits = results.flatMap((result) => result.head ?? []);
-  const trees = await laneWorktrees(deps.run, lane, pushedCommits);
+  const otherKeys = (await deps.registry.list()).map((item) => item.key).filter((other) => other !== key);
+  const trees = await laneWorktrees(deps.run, lane, pushedCommits, { defaultCwd: deps.config.defaultCwd, otherKeys });
   const unpushed = trees.flatMap(({ path, problem }) => (problem !== undefined ? [{ path, problem }] : []));
   lines.push(...unpushed.map(({ path, problem }) => `UNPUSHED ${key} ${path} -> ${problem}`));
   if (options.auto === true && unpushed.length > 0) {

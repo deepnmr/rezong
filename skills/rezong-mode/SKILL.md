@@ -106,9 +106,17 @@ the owner [references/onboarding.md](references/onboarding.md), a round to learn
 ## The done protocol
 
 - A lane claims with `rezong claim-done <key> --evidence TEXT`, one `--evidence` for each thing it can show. Status becomes `done-claimed`.
-- An objection window of `closeAfterMin` minutes (default 5) follows. If the claim looks
-  wrong, the lead runs `rezong object-done <key> --reason TEXT`: the claim is cleared and
-  the lane is prompted back to work. After the window, object-done is refused (exit 2).
+- An objection window of `closeAfterMin` minutes (default 5) follows. Use it, for every claim:
+  1. Read the owner's **original message** again, in the thread, with what they added later. Not your brief:
+     what the brief left out is exactly what gets lost.
+  2. Go through it item by item. For each thing asked, find it in the evidence and look at it yourself (open
+     the address, the file, the diff). An item nobody mentions is missing.
+  3. Something missing or different: `rezong object-done <key> --reason TEXT`, one `--reason` per item, each
+     with what was asked, what is there and why that is not the same. The claim is cleared and the lane is
+     prompted back to work. After the window, object-done is refused (exit 2).
+  4. All there: let it close, and answer the owner along the same items. What the owner agreed to drop is said too.
+- Signals that hold are not enough. They prove that a pull request is merged or a command succeeds, not that
+  it is what the owner wanted. The comparison above is your work, no command does it.
 - `rezong watch` verifies ripe claims live and closes them: all signals ok -> tab closed,
   `hooks.threadDone` runs, `LANE_CLOSED <key>`; any failure -> status `not-done`,
   `LANE_NOT_DONE <key> <signal>`, the lane is prompted with what failed.

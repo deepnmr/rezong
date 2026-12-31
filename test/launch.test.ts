@@ -255,9 +255,17 @@ test("the footer tells the lane how a claim is settled", async () => {
   expect(brief).toContain("rest for 7 minutes");
   expect(brief).toContain("claim again");
   expect(brief).toContain("not pushed");
-  expect(brief).toContain("name it alpha");
   expect(brief).toContain(join(deps.config.stateDir, "reports", "alpha.json"));
   expect(brief).toContain('"lane":"alpha"');
+  expect(brief).toContain("name it alpha or alpha-<word>");
+});
+
+test("the footer asks for evidence item by item, against the owner's request", async () => {
+  const { deps, briefFile } = setup();
+  const brief = (await launchLane(deps, { ...baseInput(briefFile), dryRun: true })).lines[0] as string;
+  expect(brief).toContain("item by item");
+  expect(brief).toContain("missing or different");
+  expect(brief).toContain("Signals that hold are not enough");
 });
 
 test("a lead pane given by environment is handed on, so the lane's reports find the lead", async () => {

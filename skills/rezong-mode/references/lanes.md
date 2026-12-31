@@ -9,6 +9,8 @@ A lane is one job: a numaru session in its own herdr tab, tracked in the registr
 
 Write the brief before launching. It must contain:
 
+- **Request**: the owner's own words, copied, not retold. The claim is held against them in the end.
+  Leave out secrets and private data (SKILL.md, "Standing rules").
 - **Goal**: what the lane shall achieve, in one or two sentences.
 - **Inputs**: repos, paths, URLs, credentials locations - everything the lane needs.
 - **Deliverable**: the concrete artifact (a merged PR, a published package, a file, a passing command).
@@ -35,8 +37,8 @@ The owner's brief is copied verbatim to `<stateDir>/lanes/<key>.brief.md`, then 
 block tells the lane: its key and thread, the done signals, how to report
 (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
 (`rezong claim-done <key> --evidence ...`), how a claim is settled (check the signals
-first, rest until the close, claim again after an objection, push everything, name a git
-worktree after the lane), and that the lead pane is `leadPane`. The
+first, write the evidence item by item, rest until the close, claim again after an objection,
+push everything, name a git worktree after the lane), and that the lead pane is `leadPane`. The
 footer names the absolute CLI (`bun <abs cli.ts>`), and the lane's env already carries
 `REZONG_CONFIG`/`REZONG_STATE_DIR`. The prompt sent to the agent is:
 `<launchKeywords>. You are the <key> lane. Your job is written in
@@ -124,8 +126,11 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
 
 - `rezong claim-done [<key>] --evidence TEXT [--evidence TEXT ...]` -> status `done-claimed`, prints
   `CLAIMED <key> <at> closes=<time>`. Without `<key>`, the open lane owning the caller's `HERDR_PANE_ID` is
-  used. A second claim replaces the first unless the lane is closed. Evidence must point at
-  something checkable, not "done".
+  used. A second claim replaces the first unless the lane is closed. Evidence goes item by item
+  through the request: what was asked, and where to see it (address, path, command), not "done". What is
+  missing or different is named there too, with the reason.
+- The lead then compares the claim with the owner's original message, item by item (SKILL.md, "The done
+  protocol"). Signals that hold do not replace this.
 - `rezong object-done <key> --reason TEXT [--reason TEXT ...]` -> within `closeAfterMin` of the claim: records
   the objection, status back to `working`, claim cleared, lane prompted with the reason.
   After the window: refused, exit 2. A closed lane: refused, exit 1.
@@ -148,7 +153,9 @@ Lines about a text sent to a lane end in `delivery=delivered|unconfirmed|failed`
 - `TICK_FAIL <command> <error>` (any looping command) and `LANE_CHECK_FAIL <key> <error>` mean
   a check could not be made; the loop goes on. Fix the cause, do not restart the loop.
 - A closed lane takes its tab with it, an adopted one only its own pane (after a `reopen` it has a tab of its own). Git worktrees named
-  after the lane are removed when clean (`WORKTREE_REMOVED`), else kept (`WORKTREE_KEPT ...`).
+  after the lane (folder or branch `<key>` or `<key>-<word>`, in the lane's repository or the one at
+  `defaultCwd`) are removed when clean (`WORKTREE_REMOVED`), else kept (`WORKTREE_KEPT ...`). A name that
+  fits another registered lane better (`x-fix` when there is a lane `x-fix`) is left to that lane.
 
 ## Partial claims
 

@@ -50,9 +50,10 @@ export const assembleBrief = (
     `After a restart, ${cli} checkpoints ${input.key} shows what is already done: whatever it lists as pushed, sent or published must not happen twice.`,
     `Before every claim write your report anew, as JSON, to ${reportPath(deps.config.stateDir, input.key)}: ${reportShape(input.key)}. externalEffects is true as soon as anything outside your own files was changed (pushed, sent, published, paid, deleted); ownerDecisions lists what only the owner can decide.`,
     `Before you claim, check every signal yourself. Once all of them hold, say so with: ${cli} claim-done ${input.key} --evidence "..." (once for each thing you can show)`,
+    "Write the evidence item by item: each thing the brief and the owner's request in it ask for, and where to see it (address, path, command). Name what is missing or different too, with the reason. Signals that hold are not enough: the lead compares your claim with the owner's own words and objects to what is not there.",
     `If you can finish only a part, claim that part: ${cli} claim-done ${input.key} --partial --progress <finished>/<all> --remaining "..." (once for each thing left; begin it with "owner:" when only the owner can settle it). Then rest: what is left comes back to you as a message, or the lead decides.`,
     `After a full claim rest for ${deps.config.closeAfterMin} minutes and start nothing new: the lane is closed after that. An objection or a failed check arrives here as a message; fix what it names and claim again, which starts the ${deps.config.closeAfterMin} minutes anew.`,
-    `Work that is not pushed is turned back: tracked files with changes, or commits no remote has. If you make a git worktree, name it ${input.key} (its folder or its branch): it is checked before closing and removed after.`,
+    `Work that is not pushed is turned back: tracked files with changes, or commits no remote has. If you make a git worktree, name it ${input.key} or ${input.key}-<word> (its folder or its branch): it is checked before closing and removed after.`,
   ];
   if (deps.config.leadPane !== "") lines.push("", `The lead pane is ${deps.config.leadPane}.`);
   lines.push(FOOTER_END);

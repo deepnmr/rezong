@@ -387,6 +387,25 @@ describe("what a close takes with it", () => {
     );
   });
 
+  test("worktrees called <key>-… go too, also from the default repository, but not those of another lane", async () => {
+    deps.config = { ...state.config, defaultCwd: "/std" };
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo" }, { path: "/wt/alpha-docs" }, { path: "/wt/alpha-fix" }] });
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/std" }, { path: "/wt/std/alpha" }] });
+    await registry.write(lane("alpha"));
+    await registry.write(lane("alpha-fix"));
+    await closeLane(deps, "alpha");
+    expect(world.treesRemoved).toEqual(["/wt/alpha-docs", "/wt/std/alpha"]);
+  });
+
+  test("unpushed work in a <key>-… worktree stops the automatic close", async () => {
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo" }, { path: "/wt/alpha-fix", unpushed: 3 }] });
+    await registry.write(lane("alpha"));
+    await claimDone(deps, "alpha", "green");
+    clock.advance(6 * 60_000);
+    expect(await watchTick(deps, clock.now())).toContain("UNPUSHED alpha /wt/alpha-fix -> 3 commits on no remote");
+    expect((await registry.read("alpha"))?.status).toBe("not-done");
+  });
+
   test("a worktree is kept while an agent or another open lane is in it, or its tab did not close", async () => {
     const repo = { remotes: ["origin"], trees: [{ path: "/repo" }, { path: "/wt/alpha" }] };
     world.repos.push(repo);

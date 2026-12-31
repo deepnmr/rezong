@@ -238,7 +238,9 @@ pull request); nothing is cached, and a check that throws is a failed check.
 2. Assemble the lane brief at `<stateDir>/lanes/<key>.brief.md`: the owner's brief verbatim, then a
    footer block that tells the lane its key, thread, done signals, how to report
    (`rezong report <key> --kind ... --text ...`), how to checkpoint, how to claim
-   (`rezong claim-done <key> --evidence ...`), where its report file goes and what is in it, how a claim is settled (check the signals yourself first, rest
+   (`rezong claim-done <key> --evidence ...`), where its report file goes and what is in it, how a claim is settled
+   (check the signals yourself first, write the evidence item by item against the owner's request and name what is
+   missing or different, rest
    `closeAfterMin` minutes after it, fix and claim again after an objection or a failed check, unpushed work is
    turned back, a git worktree carries the lane's name), and that the lead pane is `leadPane`. The footer names the
    absolute CLI (`bun <abs cli.ts>`), and the env already carries `REZONG_CONFIG`/`REZONG_STATE_DIR`.
@@ -389,8 +391,14 @@ tick without `--loop` still ends with `ERROR`, exit 1.
 ## Worktrees (`src/worktrees.ts`)
 
 After the done signals hold, `close` and `watch` look at the git folders the lane worked in: the linked worktrees
-of the repository at the lane's `cwd` that carry its name (folder `<key>`, branch `<key>` or `.../<key>`), or, when
-there is none, the worktree the `cwd` itself is in. No repository, no such folder or no git means nothing to check.
+of the repository at the lane's `cwd` that carry its name (the folder, or the last part of the branch, is `<key>` or
+`<key>-...`), or, when there is none, the worktree the `cwd` itself is in; and the linked worktrees that carry its
+name in the repository at `defaultCwd`. No repository, no such folder or no git means nothing to check, and a
+`defaultCwd` git cannot read is passed over.
+
+A name belongs to the longest key of any registered lane, closed ones included, that fits it: with a lane `x-fix`,
+the folders `x-fix` and `x-fix-2` are not lane `x`'s. A worktree whose folder and branch point to different lanes
+belongs to neither, except to a lane whose key one of them is exactly.
 
 - Unpushed work is a changed tracked file, or a commit of `HEAD` that no remote-tracking branch has. The head of a
   pull request that a `merged` signal just confirmed counts as pushed (its branch is often deleted), and a

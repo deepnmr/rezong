@@ -25,20 +25,11 @@ const reason = ({ code, err }: ExecResult): string => err.replace(/\s+/g, " ").t
 const nothingThere = ({ code, err }: ExecResult): boolean =>
   code === 127 || /not a git repository|cannot change to/i.test(err);
 
-/**
- * The worktrees named after the lane (folder `<key>`, branch `<key>` or `…/<key>`), else the one its `cwd`
- * is in. `pushedCommits` are known to be on the server although no remote-tracking branch may hold them.
- */
-export const laneWorktrees = async (
-  run: Runner,
-  lane: { key: string; cwd: string },
-  pushedCommits: readonly string[],
-): Promise<Worktree[]> => {
-  const listed = await git(run, lane.cwd, "worktree", "list", "--porcelain");
-  if (nothingThere(listed)) return [];
-  if (listed.code !== 0)
-    return [{ path: lane.cwd, main: lane.cwd, named: false, problem: `git cannot be asked: ${reason(listed)}` }];
+type Entry = { path: string; branch: string };
 
+const listTrees = async (run: Runner, folder: string): Promise<{ main: string; linked: Entry[] } | ExecResult> => {
+  const listed = await git(run, folder, "worktree", "list", "--porcelain");
+  if (listed.code !== 0) return listed;
   const entries = listed.out
     .split("\n\n")
     .map((block) => ({
@@ -47,20 +38,61 @@ export const laneWorktrees = async (
       gone: /^prunable/m.test(block),
     }))
     .filter((entry) => entry.path !== "");
-  const main = entries[0]?.path ?? lane.cwd;
-  const found: Worktree[] = entries
-    .slice(1)
-    .filter(({ path, branch, gone }) => !gone && (basename(path) === lane.key || basename(branch) === lane.key))
-    .map(({ path }) => ({ path, main, named: true }));
-  if (found.length === 0) {
-    const top = await git(run, lane.cwd, "rev-parse", "--show-toplevel");
-    // Only a bare repository's own folder has no top level, and nothing is checked out in it.
-    if (top.code === 0) found.push({ path: top.out.trim(), main, named: false });
+  return { main: entries[0]?.path ?? folder, linked: entries.slice(1).filter((entry) => !entry.gone) };
+};
+
+/** The lane a name belongs to: `x-fix` is of lane `x`, unless there is a lane `x-fix`. */
+const ownerOf = (name: string, keys: readonly string[]): string | undefined =>
+  keys
+    .filter((key) => name === key || name.startsWith(`${key}-`))
+    .sort((left, right) => right.length - left.length)[0];
+
+/** Whether a worktree was made for lane `key`: called exactly that, or `<key>-…` with nothing in its names that is another lane's. */
+const madeFor = (key: string, otherKeys: readonly string[], { path, branch }: Entry): boolean => {
+  const names = [basename(path), basename(branch)];
+  if (names.includes(key)) return true;
+  const owners = names.map((name) => ownerOf(name, [key, ...otherKeys]));
+  return owners.includes(key) && owners.every((owner) => owner === undefined || owner === key);
+};
+
+/**
+ * The worktrees named after the lane (folder, or last part of the branch, `<key>` or `<key>-…`) in the repository
+ * at its `cwd`, else the one the `cwd` is in; and those named after it in the repository at `defaultCwd`.
+ * `pushedCommits` are known to be on the server although no remote-tracking branch may hold them.
+ */
+export const laneWorktrees = async (
+  run: Runner,
+  lane: { key: string; cwd: string },
+  pushedCommits: readonly string[],
+  { defaultCwd, otherKeys = [] }: { defaultCwd?: string; otherKeys?: readonly string[] } = {},
+): Promise<Worktree[]> => {
+  const found: Worktree[] = [];
+  const addNamed = ({ main, linked }: { main: string; linked: Entry[] }): void => {
+    for (const entry of linked)
+      if (madeFor(lane.key, otherKeys, entry) && !found.some((tree) => tree.path === entry.path))
+        found.push({ path: entry.path, main, named: true });
+  };
+
+  const own = await listTrees(run, lane.cwd);
+  if ("linked" in own) {
+    addNamed(own);
+    if (found.length === 0) {
+      const top = await git(run, lane.cwd, "rev-parse", "--show-toplevel");
+      // Only a bare repository's own folder has no top level, and nothing is checked out in it.
+      if (top.code === 0) found.push({ path: top.out.trim(), main: own.main, named: false });
+    }
+  } else if (!nothingThere(own)) {
+    found.push({ path: lane.cwd, main: lane.cwd, named: false, problem: `git cannot be asked: ${reason(own)}` });
+  }
+  if (defaultCwd !== undefined && defaultCwd !== lane.cwd) {
+    // Most lanes never touch this repository, so one that cannot be read holds none of them back.
+    const standard = await listTrees(run, defaultCwd);
+    if ("linked" in standard) addNamed(standard);
   }
 
   const trees: Worktree[] = [];
   for (const tree of found) {
-    const problem = await unsavedWork(run, tree.path, pushedCommits);
+    const problem = tree.problem ?? (await unsavedWork(run, tree.path, pushedCommits));
     trees.push(problem === undefined ? tree : { ...tree, problem });
   }
   return trees;
