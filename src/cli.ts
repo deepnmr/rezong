@@ -163,12 +163,13 @@ const printUsage = (write: (line: string) => void): void => {
 
 const need = (cmd: string, value: string | undefined, name: string): string => {
   if (value === undefined || value === "") throw new UsageError(`${cmd}: --${name} is required\n${usageOf(cmd)}`);
+  if (value.trim() === "") throw new UsageError(`${cmd}: --${name} is blank\n${usageOf(cmd)}`);
   return value;
 };
 
 const needPos = (cmd: string, positionals: readonly string[], at: number, name: string): string => {
   const value = positionals[at];
-  if (value === undefined) throw new UsageError(`${cmd}: <${name}> is required\n${usageOf(cmd)}`);
+  if (value === undefined || value.trim() === "") throw new UsageError(`${cmd}: <${name}> is required\n${usageOf(cmd)}`);
   return value;
 };
 
@@ -332,7 +333,7 @@ const main = async (argv: string[]): Promise<number> => {
       });
       const result = await reopenLane(launchDeps, {
         key: needPos(cmd, positionals, 0, "key"),
-        ...(values.text !== undefined ? { text: values.text } : {}),
+        ...(values.text !== undefined ? { text: need(cmd, values.text, "text") } : {}),
         ...(values.done !== undefined ? { done: values.done } : {}),
         ...(values["dry-run"] === true ? { dryRun: true } : {}),
       });
@@ -382,7 +383,7 @@ const main = async (argv: string[]): Promise<number> => {
         allowPositionals: true,
       });
       const key = needPos(cmd, positionals, 0, "key");
-      const result = await objectDone(flowDeps, key, need(cmd, values.reason?.filter(Boolean).join("; "), "reason"));
+      const result = await objectDone(flowDeps, key, filled(cmd, values.reason, "reason").join("; "));
       return emit(result);
     }
 

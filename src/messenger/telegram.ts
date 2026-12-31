@@ -22,11 +22,15 @@ type TgMessage = {
   voice?: { file_id: string };
   audio?: { file_id: string };
   video_note?: { file_id: string };
+  location?: object;
 };
 
 type TgUpdate = { update_id: number; message?: TgMessage; edited_message?: TgMessage };
 
 export const TELEGRAM_API = "https://api.telegram.org";
+
+/** What clients call the General topic of a group. The Bot API gives its messages no topic, and one sent without a topic lands there. */
+const GENERAL_TOPIC = 1;
 
 /** Telegram Bot API client: `sendMessage` / `editMessageText` over an injected Http. */
 export class Telegram {
@@ -50,7 +54,7 @@ export class Telegram {
         ? {
             chat_id: chatId,
             text,
-            ...(topic !== undefined ? { message_thread_id: topic } : {}),
+            ...(topic !== undefined && topic !== GENERAL_TOPIC ? { message_thread_id: topic } : {}),
             ...(quote !== undefined ? { reply_parameters: { message_id: quote, allow_sending_without_reply: true } } : {}),
           }
         : { chat_id: chatId, message_id: edit, text };
@@ -169,9 +173,10 @@ const refOf = (message: TgMessage): string => {
 
 const gateReason = ({ owners, places }: TgGate, message: TgMessage): string | undefined => {
   if (message.from === undefined || !owners.includes(message.from.id)) return `from ${message.from?.id ?? "unknown"} is not owner`;
+  const isGroup = message.chat.id < 0;
+  const topicHere = topicOf(message) ?? (isGroup ? GENERAL_TOPIC : undefined);
   const inside = places.some(
-    ({ chat, topic }) =>
-      (chat === undefined || chat === message.chat.id) && (topic === undefined || topic === topicOf(message)),
+    ({ chat, topic }) => (chat === undefined || chat === message.chat.id) && (topic === undefined || topic === topicHere),
   );
   return places.length === 0 || inside ? undefined : `${refOf(message)} is not one of the channels`;
 };
@@ -262,6 +267,8 @@ export const inboundLoop = async (
         print(`INBOUND_SKIP update ${update.update_id} has no message`);
         continue;
       }
+      const isLiveLocationUpdate = update.message === undefined && message.location !== undefined;
+      if (isLiveLocationUpdate) continue;
       const reason = gateReason(gate, message);
       if (reason !== undefined) {
         print(`INBOUND_SKIP ${reason}`);

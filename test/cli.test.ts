@@ -257,6 +257,24 @@ test("runbook: list shows the family, approve says what is missing and refuses o
   expect((await run("runbook", "burn")).err).toContain('ERROR runbook: unknown subcommand "burn"');
 });
 
+test("blank texts are refused and change nothing", async () => {
+  const file = register("k1");
+  const before = readFileSync(file, "utf8");
+  for (const [args, said] of [
+    [["report", "k1", "--kind", "done", "--text", "   "], "report: --text is blank"],
+    [["tell", "k1", "--text", "\n"], "tell: --text is blank"],
+    [["object-done", "k1", "--reason", "red", "--reason", " "], "object-done: --reason is blank"],
+    [["reopen", "k1", "--text", " "], "reopen: --text is blank"],
+    [["worklog", "add", " ", "--source", "s"], "worklog: <title> is required"],
+  ] as const) {
+    const refused = await run(...args);
+    expect(refused.code).toBe(1);
+    expect(refused.err).toContain(`ERROR ${said}`);
+  }
+  expect(readFileSync(file, "utf8")).toBe(before);
+  expect(existsSync(join(dir, "state", "lanes", "k1.reports.jsonl"))).toBe(false);
+});
+
 test("an unknown command exits 1 with usage on stderr", async () => {
   const { err, code } = await run("frobnicate");
   expect(code).toBe(1);

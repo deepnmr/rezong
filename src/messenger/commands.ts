@@ -29,6 +29,7 @@ export type MessengerDeps = {
 
 export const required = (deps: MessengerDeps, value: string | undefined, what: string): string => {
   if (value === undefined || value === "") throw new UsageError(`${what} is required\n${deps.usage}`);
+  if (value.trim() === "") throw new UsageError(`${what} is blank\n${deps.usage}`);
   return value;
 };
 
@@ -170,7 +171,7 @@ export const sendCommand = async (deps: MessengerDeps, args: readonly string[]):
     if (bytes.length === 0) throw new UsageError(`send: ${file} is empty`);
     const options = {
       ...(target.thread !== undefined ? { thread: target.thread } : {}),
-      ...(values.text ? { text: values.text } : {}),
+      ...(values.text ? { text: required(deps, values.text, "send: --text") } : {}),
     };
     deps.print(`SENT ${await slack.upload(target.channel, { name: basename(file), bytes }, options)}`);
     return 0;

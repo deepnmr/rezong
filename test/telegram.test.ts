@@ -80,6 +80,7 @@ type Msg = {
   quote?: { text: string };
   voice?: { file_id: string };
   audio?: { file_id: string };
+  location?: object;
 };
 type Update = { update_id: number; message?: Msg; edited_message?: Msg };
 
@@ -155,6 +156,58 @@ describe("inboundLoop", () => {
     };
     const { lines } = await runOnce([update], gate, file("d"));
     expect(lines).toEqual(["INBOUND telegram mid=8 thread=telegram:9 edited=1 | \"fixed\""]);
+  });
+
+  test("the updates of a shared live location wake nobody; the first message and edited texts still show", async () => {
+    const from = { id: 77 };
+    const chat = { id: 9 };
+    const location = { latitude: 1, longitude: 2 };
+    const { lines } = await runOnce(
+      [
+        { update_id: 1, message: { message_id: 5, from, chat, location } },
+        { update_id: 2, edited_message: { message_id: 5, from, chat, location } },
+        { update_id: 3, edited_message: { message_id: 5, from, chat, location } },
+        { update_id: 4, edited_message: { message_id: 6, from, chat, text: "fixed" } },
+      ],
+      gate,
+      file("live"),
+    );
+    expect(lines).toEqual([
+      'INBOUND telegram mid=5 thread=telegram:9 | "<media>"',
+      'INBOUND telegram mid=6 thread=telegram:9 edited=1 | "fixed"',
+    ]);
+    expect(await Bun.file(file("live")).text()).toBe("5");
+  });
+
+  test("topic 1 of a group is its General topic, whose messages carry no topic", async () => {
+    const from = { id: 77 };
+    const general: TgGate = { owners: [77], places: [{ chat: -5, topic: 1 }] };
+    const { lines } = await runOnce(
+      [
+        { update_id: 1, message: { message_id: 1, from, chat: { id: -5 }, text: "a" } },
+        { update_id: 2, message: { message_id: 2, from, chat: { id: -5 }, message_thread_id: 3, is_topic_message: true, text: "b" } },
+        { update_id: 3, message: { message_id: 3, from, chat: { id: -6 }, text: "c" } },
+      ],
+      general,
+      file("general"),
+    );
+    expect(lines).toEqual([
+      'INBOUND telegram mid=1 thread=telegram:-5 | "a"',
+      "INBOUND_SKIP telegram:-5/3 is not one of the channels",
+      "INBOUND_SKIP telegram:-6 is not one of the channels",
+    ]);
+    const anyGroup = await runOnce(
+      [{ update_id: 1, message: { message_id: 1, from, chat: { id: 77 }, text: "private" } }],
+      { owners: [77], places: [{ topic: 1 }] },
+      file("general2"),
+    );
+    expect(anyGroup.lines[0]).toStartWith("INBOUND_SKIP");
+  });
+
+  test("a message to topic 1 goes out without a topic", async () => {
+    const http = fakeFetch(() => ({ body: { ok: true, result: { message_id: 1 } } }));
+    await new Telegram(http, fakeClock(0), "T").send("-5", "hi", { topic: 1 });
+    expect(JSON.parse(http.requests[0]?.body ?? "")).toEqual({ chat_id: "-5", text: "hi" });
   });
 
   test("text falls back to caption, then to <media>", async () => {

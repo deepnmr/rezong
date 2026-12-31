@@ -632,7 +632,9 @@ still works as `--thread` beside `--to`.
   the original as a JSON string, or only the part the owner marked (`quote=1`); `reply=external` means
   the original is in another chat (without a marked part its text is `"<unavailable>"`). The
   opening message of a forum topic does not count as an original. A message has a topic only when Telegram
-  marks it `is_topic_message`; the thread number of a plain reply names none.
+  marks it `is_topic_message`; the thread number of a plain reply names none. Topic 1 in the config stands for the
+  General topic of a group: a group message without a topic. Its ref is the chat alone, and what is sent to topic 1 goes out
+  without a topic number. The edits a shared live location sends by itself are left out without a line.
 - `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?, quote?})`; a
   thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
   carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header
@@ -714,6 +716,8 @@ still works as `--thread` beside `--to`.
 - `catalog [cmd]`: list commands or print one usage block.
 
 ## CLI contract
+
+A text, reason or other required value that is blank (only spaces or line breaks) is a usage error like a missing one.
 
 Exit codes: 0 ok, 2 verification failed (close/object), 3 startup, pause, tell or merge unverified, or reports still waiting after `inbox --flush`, 4 can-launch hold,
 5 refused by the review or merge gate, 1 usage or unexpected error. All output lines are stable machine-readable prefixes

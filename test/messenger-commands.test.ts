@@ -402,6 +402,16 @@ describe("thread", () => {
   });
 });
 
+test("a blank text is refused before any request", async () => {
+  const { deps, http } = setup(() => ({ body: {} }));
+  for (const blank of [" ", "\n\t", "\u00a0"]) {
+    await expect(sendCommand(deps, ["telegram", "--to", "1", "--text", blank])).rejects.toThrow("send: --text is blank");
+    await expect(replyCommand(deps, ["--thread", "telegram:1", "--text", blank])).rejects.toThrow("reply: --text is blank");
+    await expect(threadDoneCommand(deps, ["--thread", "telegram:1", "--text", blank])).rejects.toThrow("--text is blank");
+  }
+  expect(http.requests).toEqual([]);
+});
+
 describe("transcribe", () => {
   test("runs the hook on the file and prints its text", async () => {
     const { deps, lines, ran } = setup(() => ({ body: {} }), { code: 0, out: "hello there\n", err: "" });
