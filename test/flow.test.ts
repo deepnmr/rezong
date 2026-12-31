@@ -306,9 +306,25 @@ describe("what a close takes with it", () => {
 
   test("an adopted lane that was opened again owns the tab made for it", async () => {
     const at = new Date(START).toISOString();
+    world.panes.find((pane) => pane.pane_id === "w:p0")!.tab_id = "w:t0";
     await registry.write(lane("alpha", { history: [...adopted, { at, status: "working", note: "reopened" }] }));
     await closeLane(deps, "alpha");
     expect(world.tabsClosed).toEqual(["w:t1"]);
+  });
+
+  test("a launched lane whose tab also holds someone else loses only its own pane", async () => {
+    await registry.write(lane("alpha"));
+    expect((await closeLane(deps, "alpha")).code).toBe(0);
+    expect(world.tabsClosed).toEqual([]);
+    expect(world.panes.map((pane) => pane.pane_id)).toEqual(["w:p0"]);
+  });
+
+  test("a lane whose pane is gone closes nothing, although its tab still holds a shell", async () => {
+    world.panes.splice(0, world.panes.length, { pane_id: "w:p9", workspace_id: "w", tab_id: "w:t1" });
+    await registry.write(lane("alpha"));
+    expect((await closeLane(deps, "alpha")).code).toBe(0);
+    expect(world.tabsClosed).toEqual([]);
+    expect(world.panes.map((pane) => pane.pane_id)).toEqual(["w:p9"]);
   });
 
   test("unpushed work stops the automatic close and goes back to the lane with its path", async () => {

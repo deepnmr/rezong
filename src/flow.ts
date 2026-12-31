@@ -181,9 +181,11 @@ export const closeLane = async (
   let tabCloseError: string | undefined;
   try {
     const panes = await deps.herdr.panes();
-    const adopted = wasAdopted(lane);
-    if (panes.some((pane) => (adopted ? pane.paneId === lane.pane : pane.tabId === lane.tab))) {
-      await (adopted ? deps.herdr.paneClose(lane.pane) : deps.herdr.tabClose(lane.tab));
+    const mine = panes.some((pane) => pane.paneId === lane.pane);
+    const others = panes.some((pane) => pane.tabId === lane.tab && pane.paneId !== lane.pane);
+    // The tab goes only when nothing but the lane lives in it; a lead or a split of the owner stays.
+    if (mine) {
+      await (wasAdopted(lane) || others ? deps.herdr.paneClose(lane.pane) : deps.herdr.tabClose(lane.tab));
       tab = "closed";
     }
   } catch (error) {
