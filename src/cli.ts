@@ -236,7 +236,7 @@ const main = async (argv: string[]): Promise<number> => {
   const launchDeps: LaunchDeps = { config, herdr, registry, run: spawnRunner, clock, cliPath };
   const flowDeps: FlowDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
   const monitorDeps: MonitorDeps = { config, herdr, registry, journal, clock, run: spawnRunner, host };
-  const reviewDeps: ReviewDeps = { stateDir: config.stateDir, registry, run: spawnRunner, clock };
+  const reviewDeps: ReviewDeps = { stateDir: config.stateDir, defaultCwd: config.defaultCwd, registry, run: spawnRunner, clock };
   const heavyDeps: HeavyDeps = { config, clock, host };
   const opsDeps: OpsDeps = {
     config,

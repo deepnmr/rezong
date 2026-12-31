@@ -18,8 +18,8 @@ beforeEach(() => {
   state = withState();
   world = newWorld();
   world.pulls[PR] = { state: "OPEN", headRefOid: HEAD_SHA, headRefName: "fix-login", isDraft: false, statusCheckRollup: [GREEN] };
-  const { stateDir } = state.config;
-  deps = { stateDir, registry: new Registry(stateDir), run: fakeRunner(world), clock: fakeClock(T0) };
+  const { stateDir, defaultCwd } = state.config;
+  deps = { stateDir, defaultCwd, registry: new Registry(stateDir), run: fakeRunner(world), clock: fakeClock(T0) };
 });
 afterEach(() => {
   state.done();
@@ -152,6 +152,26 @@ describe("a lane cannot review the pull request it made", () => {
     world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo", reflog }] });
     expect((await record("CLEAR", "w:p2")).code).toBe(0);
     expect((await record("CLEAR", "w:p0")).code).toBe(0);
+  });
+
+  test("names like <key>-… count as the lane's, in its branch and in the standard repository", async () => {
+    await deps.registry.write(lane("alpha", { cwd: "/elsewhere" }));
+    pull().headRefName = "alpha-login";
+    expect(await refusal()).toContain("the branch alpha-login carries its name");
+    pull().headRefName = "fix-login";
+    const made = { path: "/trees/alpha-login", branch: "fix-login", reflog: [`${HEAD_SHA} commit: fix: login`] };
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo" }, made] });
+    expect(await refusal()).toContain("was made in /trees/alpha-login");
+  });
+
+  test("but not those of a lane whose name fits better", async () => {
+    await deps.registry.write(lane("alpha"));
+    await deps.registry.write(lane("alpha-login", { pane: "w:p2" }));
+    pull().headRefName = "alpha-login";
+    const made = { path: "/trees/alpha-login", branch: "alpha-login", reflog: [`${HEAD_SHA} commit: fix: login`] };
+    world.repos.push({ remotes: ["origin"], trees: [{ path: "/repo" }, made] });
+    expect((await record("CLEAR", "w:p2")).code).toBe(5);
+    expect((await record("CLEAR", "w:p1")).code).toBe(0);
   });
 
   test("a closed lane does not speak for the open one that now has its pane", async () => {

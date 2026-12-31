@@ -16,7 +16,8 @@
 ## dori 대비 범위 (의도된 차이)
 
 - 지원 런타임: herdr 전용(누마루가 herdr에 상태를 직접 보고). hc·omo-host 없음.
-- 포함: launch/adopt/reopen/tell/claim/object/close/watch/pause/resume, report/checkpoint/worklog,
+- 포함: launch/adopt/reopen/tell/claim(부분 완료 포함)/object/close/watch/pause/resume, report/inbox/checkpoint/worklog,
+  review-receipt/merge-gate,
   freshness/dead-panes/guard/can-launch/heavy, sync/boot, send(slack/telegram/discord, 파일은 slack),
   reply, thread-done, react, thread(telegram/discord), inbound(telegram/slack/discord), transcribe 훅.
 - 닫힌 레인에서 배우기(distill, runbook): 2026-12-31 초안. 승인 때의 도구 판이 지금과 벌어졌는지는 보지 않는다(R32-27). 레종은
@@ -25,7 +26,7 @@
 - lane-review(R32-19)는 아직 없다. distill 은 그 기록(`<key>.reviews.jsonl`)이 있어야 `procedure` 를 내므로, 만들기 전에는
   모든 레인이 `pitfalls` 까지만 가고 `runbook approve` 는 거부된다.
 - 미포함(로드맵): lane-review, memory 노트, verify-pr, slack·discord presence(온라인 표시 유지), supervision 예산,
-  리드 하니스(up/duty/backlog/merge 게이트), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
+  리드 하니스(up/duty/backlog), 텔레메트리(아예 없음 - 아무것도 보내지 않음).
 - 전달 경로 단순화: 텍스트 전달은 `herdr agent prompt --wait` 한 가지(화면 diff 재전송 없음).
 
 ## 검증(설치·연동) 기록 (2026-12-30)

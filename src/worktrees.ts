@@ -42,7 +42,7 @@ const listTrees = async (run: Runner, folder: string): Promise<{ main: string; l
 };
 
 /** The lane a name belongs to: `x-fix` is of lane `x`, unless there is a lane `x-fix`. */
-const ownerOf = (name: string, keys: readonly string[]): string | undefined =>
+export const ownerOf = (name: string, keys: readonly string[]): string | undefined =>
   keys
     .filter((key) => name === key || name.startsWith(`${key}-`))
     .sort((left, right) => right.length - left.length)[0];

@@ -1,15 +1,15 @@
 // Review receipts and the merge gate, per docs/SPEC.md "Review and merge".
 
 import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { appendSynced } from "./journal.ts";
 import type { Lane, Registry } from "./registry.ts";
 import { parseDone, pullRef, type PullRef } from "./signals.ts";
 import type { Clock, Runner } from "./types.ts";
-import { git, laneWorktrees } from "./worktrees.ts";
+import { git, laneWorktrees, ownerOf } from "./worktrees.ts";
 
-export type ReviewDeps = { stateDir: string; registry: Registry; run: Runner; clock: Clock };
+export type ReviewDeps = { stateDir: string; defaultCwd: string; registry: Registry; run: Runner; clock: Clock };
 
 export type GateResult = { lines: string[]; code: 0 | 1 | 3 | 5 };
 
@@ -104,15 +104,21 @@ const madeHere = (subject: string): boolean => {
   return /^(commit|cherry-pick|revert|am|rebase)\b/.test(action) && !/\((start|finish)\)/.test(action);
 };
 
-const authorship = async (run: Runner, lane: Lane, pull: PullRef, origin: Origin): Promise<string | undefined> => {
+const authorship = async (
+  { run, registry, defaultCwd }: ReviewDeps,
+  lane: Lane,
+  pull: PullRef,
+  origin: Origin,
+): Promise<string | undefined> => {
   const done = parseDone(lane.done);
   if ("signals" in done && done.signals.some((signal) => signal.kind === "merged" && samePull(signal, pull)))
     return "its done signals name the pull request";
   const branch = origin.headRefName ?? "";
-  if (branch.split("/").at(-1) === lane.key) return `the branch ${branch} carries its name`;
+  const otherKeys = (await registry.list()).map(({ key }) => key).filter((key) => key !== lane.key);
+  if (ownerOf(basename(branch), [lane.key, ...otherKeys]) === lane.key) return `the branch ${branch} carries its name`;
   const commits = new Set((origin.commits ?? []).flatMap(({ oid }) => (oid ? [oid] : [])));
   if (origin.headRefOid) commits.add(origin.headRefOid);
-  for (const { path } of await laneWorktrees(run, lane, [])) {
+  for (const { path } of await laneWorktrees(run, lane, [], { defaultCwd, otherKeys })) {
     // The reflog of HEAD belongs to one worktree, so a reviewer who only checked the branch out is not in it.
     const log = await git(run, path, "log", "-g", "--format=%H %gs", "HEAD");
     if (log.code !== 0) continue;
@@ -169,7 +175,7 @@ export const reviewReceipt = async (
   }
   if (origin.headRefOid !== sha) return refused(`reviewed ${sha}, but the head is now ${origin.headRefOid ?? "unknown"}`, 5);
   for (const lane of await lanesOfPane(deps.registry, callerPane)) {
-    const why = await authorship(deps.run, lane, pull, origin);
+    const why = await authorship(deps, lane, pull, origin);
     if (why !== undefined) return refused(`lane ${lane.key} made it and cannot review it: ${why}`, 5);
   }
 

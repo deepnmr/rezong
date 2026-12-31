@@ -431,8 +431,8 @@ belongs to neither, except to a lane whose key one of them is exactly.
     line, or a last one that is neither ("CLEAR once X is fixed", "CLEAR or BLOCK"), records nothing: exit 1, and an
     earlier line is not used instead.
   - A lane cannot review the pull request it made: refused with exit 5 when `HERDR_PANE_ID` is the pane of a lane (an
-    open one before closed ones) and the lane's done text has a `merged` signal for it, or its head branch is `<key>`
-    or `.../<key>`, or the HEAD reflog of the lane's git folders (see Worktrees) says that one of its commits was
+    open one before closed ones) and the lane's done text has a `merged` signal for it, or the last part of its
+    head branch is the lane's name as in Worktrees (`<key>` or `<key>-…`), or the HEAD reflog of the lane's git folders (see Worktrees) says that one of its commits was
     made there (a mere checkout does not count). This catches mistakes, not deceit: pane and `--by` are what the
     caller says of itself. In a folder that two lanes share, the reviewer counts as the maker too; the lead then
     records the verdict from its own pane.
