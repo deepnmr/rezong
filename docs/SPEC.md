@@ -421,8 +421,10 @@ with a line pattern per command (SKILL.md "Monitors"), so that their lines wake 
   ticks -> `UNKNOWN_PANE <pane>`, once until the pane gets a status. A plain shell counts as unknown too:
   put panes that shall stay quiet into `ignorePanes`. The sightings live in the process, so a call
   without `--loop` prints nothing.
-- `guard [--loop MIN]`: samples load1 (`os.loadavg`), memory free % (darwin: `memory_pressure
-  -Q`-style via `vm_stat` fallback to os.freemem/totalmem; linux: `/proc/meminfo` MemAvailable),
+- `guard [--loop MIN]`: samples load1 (`os.loadavg`), memory free % (darwin: the "System-wide memory
+  free percentage" of `memory_pressure -Q`; when that is missing, fails or prints no such figure, free and
+  inactive pages of `vm_stat`, which read much lower; linux: `/proc/meminfo` MemAvailable; else
+  os.freemem/totalmem),
   disk free GB (`df -k <stateDir>`), agent pane count. Prints `HOST_GUARD ALERT <reasons>` when any
   threshold breaks, `HOST_GUARD CLEAR` on recovery, and `COMPUTE_READY`/`COMPUTE_BUSY` transitions
   against `loadOk`.

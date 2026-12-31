@@ -259,6 +259,14 @@ export const canLaunch = async (deps: MonitorDeps): Promise<{ lines: string[]; c
   return reasons.length > 0 ? { lines: [`HOLD ${reasons.join(", ")}`], code: 4 } : { lines: ["CAN_LAUNCH"], code: 0 };
 };
 
+const HOST_TIMEOUT_MS = 10_000;
+
+/** The percentage `memory_pressure -Q` prints: what macOS itself would still hand out, compression and caches counted in. */
+const parseMemoryPressure = (out: string): number | undefined => {
+  const percent = Number(/memory free percentage:\s*(\d+)%/i.exec(out)?.[1]);
+  return percent <= 100 ? percent : undefined;
+};
+
 const parseVmStat = (out: string): number | undefined => {
   const pageSize = Number(/page size of (\d+)/.exec(out)?.[1] ?? 4096);
   const free = Number(/Pages free:\s+(\d+)/.exec(out)?.[1]);
@@ -275,19 +283,24 @@ const parseMeminfo = (text: string): number | undefined => {
 };
 
 /**
- * The default host sampler. Load from `os.loadavg()`; free memory from `vm_stat`
+ * The default host sampler. Load from `os.loadavg()`; free memory from `memory_pressure -Q`, else `vm_stat`
  * (darwin) or `/proc/meminfo` (linux) falling back to `os.freemem`; free disk from
- * `df -k <stateDir>`. `df` and `vm_stat` go through the runner so tests could fake
- * them, though tests normally inject a host function directly.
+ * `df -k <stateDir>`. The programs go through the runner so that tests can fake them.
  */
-export const realHost = (run: Runner, stateDir: string) => async (): Promise<HostSample> => {
+export const realHost = (run: Runner, stateDir: string, platform: NodeJS.Platform = process.platform) => async (): Promise<HostSample> => {
   const load1 = loadavg()[0] ?? 0;
 
   let memFreePct = (freemem() / totalmem()) * 100;
-  if (process.platform === "darwin") {
-    const vm = await run(["vm_stat"]);
-    if (vm.code === 0) memFreePct = parseVmStat(vm.out) ?? memFreePct;
-  } else if (process.platform === "linux") {
+  if (platform === "darwin") {
+    const pressure = await run(["memory_pressure", "-Q"], { timeoutMs: HOST_TIMEOUT_MS });
+    const free = pressure.code === 0 ? parseMemoryPressure(pressure.out) : undefined;
+    if (free !== undefined) memFreePct = free;
+    else {
+      // Free and inactive pages leave out what can be compressed or dropped, so this reads far lower.
+      const vm = await run(["vm_stat"], { timeoutMs: HOST_TIMEOUT_MS });
+      if (vm.code === 0) memFreePct = parseVmStat(vm.out) ?? memFreePct;
+    }
+  } else if (platform === "linux") {
     try {
       memFreePct = parseMeminfo(await readFile("/proc/meminfo", "utf8")) ?? memFreePct;
     } catch {
