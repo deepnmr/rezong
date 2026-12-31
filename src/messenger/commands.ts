@@ -62,7 +62,7 @@ const slackOf = (deps: MessengerDeps, cmd: string): Slack =>
   );
 const telegramOf = (deps: MessengerDeps, cmd: string): Telegram =>
   new Telegram(deps.http, deps.clock, tokenOf(deps, cmd, "TELEGRAM_TOKEN"), apiOf(deps, "TELEGRAM", TELEGRAM_API));
-const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
+export const discordOf = (deps: MessengerDeps, cmd: string): Discord =>
   new Discord(deps.http, deps.clock, tokenOf(deps, cmd, "DISCORD_TOKEN"), apiOf(deps, "DISCORD", DISCORD_API));
 
 /** A place to write to; for Slack and Discord the ids may still be what an older caller gave, unchecked. */

@@ -530,10 +530,22 @@ still works as `--thread` beside `--to`.
   the original is in another chat (without a marked part its text is `"<unavailable>"`). The
   opening message of a forum topic does not count as an original. A message has a topic only when Telegram
   marks it `is_topic_message`; the thread number of a plain reply names none.
-- `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?})`; a
+- `discord.ts` (`https://discord.com/api/v10`): `send(channelId, text, {thread?, edit?, quote?})`; a
   thread is a channel of its own, so `thread` replaces `channelId` in the address. Every message
   carries `allowed_mentions: {parse: []}`: it pings nobody. Token `REZONG_DISCORD_TOKEN`, header
   `Authorization: Bot <token>`.
+- `inbound discord [--loop]` (`inbound-discord.ts`) reads the channels of the config over REST, no Gateway: `GET
+  /channels/<id>/messages?after=<position>&limit=100` every 5 s, page by page, printed oldest first. A channel may be
+  one thread, `<channel>/<thread>`; the other threads of a channel are not read. Lines as for Telegram:
+  `INBOUND discord mid=<id> thread=<ref>[ reply=<mid>][ forward=channel:<id>] | <text>`, with `INBOUND_REPLY` before
+  a reply. Bots and webhooks are left out without a line; others than the owners and Discord's own notices (someone
+  joined, a thread was opened) give `INBOUND_SKIP <reason>`. A forwarded message shows the text it holds.
+- Positions (`ledger.ts`, `poll.ts`): how far each channel or thread was read is one row in `<stateDir>/inbound.sqlite`.
+  The first look at a channel only takes the position of its newest message and prints `INBOUND_START <ref> after=<id>`,
+  so nothing older counts as a request. After that the position is saved once the lines are printed: a crash in between
+  repeats a message, it never loses one. Nothing of the file is kept in memory and a position is only ever raised, so
+  several processes can use it. A place that fails prints `INBOUND_ERROR <ref> <reason>`, once for the same reason in a
+  row, and the others are still read. Edits of messages already read are not seen.
 - `typing.ts` (library, no command): `whileTyping(clock, signal, work)` calls `signal` at once and every
   4 s until `work` ends, well or not; a failing signal is ignored. `signal` is `Telegram.typing(chatId,
   topic?)` (`sendChatAction`) or `Discord.typing(channelId)` (`POST /channels/<id>/typing`), each one

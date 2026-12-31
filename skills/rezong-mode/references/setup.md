@@ -4,9 +4,10 @@ Everything a fresh host needs before the lead can run in Rezong mode. Two questi
 you install anything; ask them together and wait for the answers:
 
 1. What shall I be called? (SKILL.md, "Naming")
-2. Which messenger: Telegram, Slack or Discord? Telegram is the one to recommend: only there can `rezong`
-   read the owner's messages (`inbound`). On Slack and Discord it only sends, so the lead needs another way to
-   read, such as a messenger tool of its harness. Say this before they choose.
+2. Which messenger: Telegram, Slack or Discord? Telegram is the one to recommend: there `rezong` reads every topic
+   and shows voice messages and edits. On Discord it reads the channels of the config, but not the threads in them
+   unless each is listed. On Slack it only sends, so the lead needs another way to read, such as a messenger tool of
+   its harness. Say this before they choose.
 
 ## 1. Install the programs
 
@@ -106,7 +107,8 @@ Key by key (defaults in parentheses):
 - `inbound` (no owners): per platform the user ids that give orders and the channels to listen in, as
   strings: `"inbound": { "telegram": { "owners": ["123456789"], "channels": ["-1001234567890"] } }`.
   `inbound <platform>` does not start without an owner. On Telegram no `channels` means every chat the
-  owner writes in, and `"<chat>/<topic>"` is one topic.
+  owner writes in, and `"<chat>/<topic>"` is one topic. Discord needs at least one channel, or a
+  thread as `"<channel>/<thread>"`; other threads of a channel are not read.
 - `hooks` (`{}`): argv templates - `threadReply` (`{thread}`, `{key}`, `{text}`) posts a lane
   report to its thread, `threadDone` (`{thread}`, `{key}`, `{text}`) announces a verified
   close, `transcribe` (`{file}`) backs the `transcribe` command. These two serve every platform:
@@ -143,7 +145,7 @@ from that folder, state included, until `~/.rezong` holds a config file or a sta
 | `REZONG_TELEGRAM_TOKEN` | Telegram bot token for `send telegram` and `inbound telegram` |
 | `REZONG_TELEGRAM_OWNER_ID` | optional: one owner, instead of `inbound.telegram.owners` in the file |
 | `REZONG_TELEGRAM_GROUP_ID`, `REZONG_TELEGRAM_TOPIC_ID` | optional: one chat and one topic, instead of `inbound.telegram.channels` |
-| `REZONG_DISCORD_TOKEN` | Discord bot token for `send discord` |
+| `REZONG_DISCORD_TOKEN` | Discord bot token for `send discord` and `inbound discord` |
 | `REZONG_SLACK_API_URL`, `REZONG_TELEGRAM_API_URL`, `REZONG_DISCORD_API_URL` | optional: another address for the API, such as a proxy or a test server. It receives the token |
 
 ## 5. Connect the messenger
@@ -193,9 +195,12 @@ look at Slack's current page before you name a number.
    token: `REZONG_DISCORD_TOKEN`.
 2. Under "OAuth2" make an invite link with the scope `bot` and the permissions to view channels, send messages,
    send messages in threads, create public threads, manage threads (`rezong thread`), add reactions and read the
-   message history (`rezong react`), no more. The owner opens it and picks the server.
+   message history (`rezong react`, `inbound`), no more. The owner opens it and picks the server.
 3. `--to` takes the channel id (Developer Mode on, right click, "Copy Channel ID"). The bot is not shown as
-   online: `rezong` sends over HTTP and keeps no connection open.
+   online: `rezong` works over HTTP and keeps no connection open.
+4. To read: under "Bot" switch on "Message Content Intent" (without it every text arrives as `"<media>"`), then put
+   the owner's user id ("Copy User ID") and the channel ids into `inbound.discord`, as strings. The first run of
+   `rezong inbound discord` only notes where each channel stands; what is written after it arrives.
 
 ### Picture
 
@@ -235,10 +240,10 @@ monitor op="command" title="rezong watch"      command="rezong watch"           
 monitor op="command" title="rezong freshness"  command="rezong freshness --loop 5"      pattern="^[LNPT]"
 monitor op="command" title="rezong dead-panes" command="rezong dead-panes --loop 5"     pattern="^[DUT]"
 monitor op="command" title="rezong guard"      command="rezong guard --loop 5"          pattern="^[HT][OI]"
-monitor op="command" title="rezong inbound"    command="rezong inbound telegram --loop" pattern="^INBOUND[ _][tER]"
+monitor op="command" title="rezong inbound"    command="rezong inbound <platform> --loop" pattern="^INBOUND[ _][tdER]"
 ```
 
-The last one only when Telegram is the messenger. In a herdr pane of their own the commands run just
+The last one once for each messenger in use, with its name. In a herdr pane of their own the commands run just
 as well, but nothing they print reaches the lead. The monitors end with the lead session; numaru
 offers to restore them when the session is resumed, otherwise start them again. If `monitor` refuses
 because of a running read-only helper, wait for the helper first.

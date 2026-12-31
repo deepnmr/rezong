@@ -2,6 +2,7 @@ import { closeSync, fsyncSync, openSync, writeSync } from "node:fs";
 
 import type { Clock, Http } from "../types.ts";
 import { download, MessengerError, request } from "./http.ts";
+import { oneLine } from "./lines.ts";
 import { formatThreadRef } from "./thread-ref.ts";
 
 type TgMessage = {
@@ -174,13 +175,6 @@ const gateReason = ({ owners, places }: TgGate, message: TgMessage): string | un
   );
   return places.length === 0 || inside ? undefined : `${refOf(message)} is not one of the channels`;
 };
-
-/** A text as a JSON string without any character that some reader takes for a line end. */
-const oneLine = (text: string): string =>
-  JSON.stringify(text).replace(
-    /[\u007f-\u009f\u2028\u2029]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
 
 const textOf = (message: TgMessage): string => message.text ?? message.caption ?? "<media>";
 

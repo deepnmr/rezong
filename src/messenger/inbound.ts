@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { parseCommand } from "../args.ts";
 import type { InboundSource, RezongConfig } from "../config.ts";
 import { UsageError } from "../usage.ts";
-import { apiOf, numeric, required, tokenOf, type MessengerDeps } from "./commands.ts";
+import { apiOf, discordOf, numeric, required, tokenOf, type MessengerDeps } from "./commands.ts";
+import { discordInbound } from "./inbound-discord.ts";
+import { Ledger } from "./ledger.ts";
 import { inboundLoop, TELEGRAM_API, type TgGate } from "./telegram.ts";
 import { parseThreadRef, type Platform, type ThreadRef } from "./thread-ref.ts";
 
@@ -24,6 +26,11 @@ const placeOf = (platform: Platform, entry: string): ThreadRef => {
   const ref = parseThreadRef(entry.includes(":") ? entry : `${platform}:${entry}`);
   if (ref.platform !== platform) throw new UsageError(`inbound: ${entry} is not on ${platform}`);
   return ref;
+};
+
+const placesOf = (platform: Platform, channels: readonly string[]): ThreadRef[] => {
+  if (channels.length === 0) throw new UsageError(`inbound: no channel: set inbound.${platform}.channels in the config`);
+  return channels.map((entry) => placeOf(platform, entry));
 };
 
 /** `REZONG_TELEGRAM_OWNER_ID`, `_GROUP_ID` and `_TOPIC_ID` name one of each and win over the config. */
@@ -65,6 +72,14 @@ export const inboundCommand = async (
     const api = apiOf(deps, "TELEGRAM", TELEGRAM_API);
     await mkdir(deps.stateDir, { recursive: true });
     await inboundLoop(deps.http, deps.clock, token, gate, join(deps.stateDir, "telegram-offset"), deps.print, { once, api });
+    return 0;
+  }
+  if (platform === "discord") {
+    const owners = ownersOf(platform, sources.discord.owners);
+    const places = placesOf(platform, sources.discord.channels);
+    const discord = discordOf(deps, "inbound");
+    const ledger = new Ledger(deps.stateDir, platform);
+    await discordInbound({ discord, ledger, clock: deps.clock, print: deps.print }, owners, places, once);
     return 0;
   }
   throw new UsageError(`inbound: unknown platform "${platform}"\n${deps.usage}`);

@@ -1,9 +1,28 @@
 import type { Clock, Http } from "../types.ts";
 import { MessengerError, request } from "./http.ts";
+import { later } from "./ledger.ts";
 
 export const DISCORD_API = "https://discord.com/api/v10";
 
 const PUBLIC_THREAD = 11;
+
+/** The most one request for messages gives. */
+const PAGE = 100;
+/** A read that hangs would leave `inbound` deaf without a word. */
+const READ_TIMEOUT_MS = 30_000;
+
+export type DiscordMessage = {
+  id: string;
+  type?: number;
+  content?: string;
+  author?: { id: string; bot?: boolean };
+  webhook_id?: string;
+  message_reference?: { type?: number; message_id?: string; channel_id?: string };
+  /** The original of a reply; null when it was deleted. */
+  referenced_message?: DiscordMessage | null;
+  /** The text of a forwarded message. */
+  message_snapshots?: { message: { content?: string } }[];
+};
 
 const idOf = (body: string, what: string): string => {
   const { id } = JSON.parse(body) as { id?: string };
@@ -73,8 +92,28 @@ export class Discord {
     await this.call("POST", `/channels/${channelId}/typing`, undefined, 1);
   }
 
+  /** The id of the newest message of a channel or thread. */
+  async latest(channelId: string): Promise<string | undefined> {
+    return (await this.messages(channelId, "limit=1"))[0]?.id;
+  }
+
+  /** Every message after that id. Discord gives the ones right after it, a page at a time, newest first. */
+  async since(channelId: string, after: string): Promise<DiscordMessage[]> {
+    const all: DiscordMessage[] = [];
+    for (let from = after; ; ) {
+      const page = await this.messages(channelId, `after=${from}&limit=${PAGE}`);
+      all.push(...page);
+      if (page.length < PAGE) return all;
+      from = page.reduce((last, { id }) => (later(id, last) ? id : last), from);
+    }
+  }
+
+  private async messages(channelId: string, query: string): Promise<DiscordMessage[]> {
+    return JSON.parse(await this.call("GET", `/channels/${channelId}/messages?${query}`)) as DiscordMessage[];
+  }
+
   private call(
-    method: "POST" | "PATCH" | "PUT" | "DELETE",
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     payload?: object,
     attempts?: number,
@@ -83,6 +122,7 @@ export class Discord {
       method,
       headers: { Authorization: `Bot ${this.token}`, "content-type": "application/json" },
       ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+      ...(method === "GET" ? { timeoutMs: READ_TIMEOUT_MS } : {}),
     };
     return request(this.http, this.clock, `${this.api}${path}`, init, attempts);
   }
