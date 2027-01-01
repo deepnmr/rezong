@@ -433,6 +433,12 @@ belongs to neither, except to a lane whose key one of them is exactly.
 - Unpushed work is a changed tracked file, or a commit of `HEAD` that no remote-tracking branch has. The head of a
   pull request that a `merged` signal just confirmed counts as pushed (its branch is often deleted), and a
   repository without remotes has no unpushed commits. A git that cannot answer counts as unpushed work.
+- A repository whose every remote has pushing switched off has no unpushed commits either; changed tracked files
+  still count. A remote is switched off when `git remote get-url --push --all` gives only URLs that are not among its
+  fetch URLs and lead nowhere, like `DISABLED`: no `:` in them, no `/`, `~`, `./` or `../` at the start, and
+  `git ls-remote ./<url>` finds no repository of that name in the worktree or the main folder. Anything else,
+  an unreachable address or a question git does not answer included, is a remote to push to, and one such remote is
+  enough for the commits to be checked.
 - Each one prints `UNPUSHED <key> <path> -> <reason>`. `watch` then does not close: status `not-done`, the lane is
   prompted with path and reason, `LANE_NOT_DONE <key> unpushed work in <path> ...`. `close`, called by hand, goes on.
 - After the tab is closed, worktrees that carry the lane's name and have no unpushed work are removed with

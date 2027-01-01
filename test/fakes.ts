@@ -38,6 +38,9 @@ export type FakePull = {
   mergeCommit?: { oid: string } | null;
 };
 
+/** A remote by its name, or with push URLs of its own. */
+export type FakeRemote = string | { name: string; push?: string[] };
+
 export type World = {
   panes: FakePane[];
   /** Per pane, the screens each `pane read` returns in order; the last one repeats. */
@@ -60,7 +63,7 @@ export type World = {
   tabsClosed: string[];
   panesClosed: string[];
   /** Git repositories; the first tree of each is its main one. */
-  repos: { remotes: string[]; trees: FakeTree[] }[];
+  repos: { remotes: FakeRemote[]; trees: FakeTree[] }[];
   treesRemoved: string[];
   runs: { pane: string; command: string }[];
   keys: { pane: string; keys: string }[];
@@ -136,6 +139,9 @@ const screenOf = (world: World, pane: string): string => {
   return list.length > 1 ? (list.shift() as string) : (list[0] as string);
 };
 
+const remoteOf = (remote: FakeRemote): Exclude<FakeRemote, string> =>
+  typeof remote === "string" ? { name: remote } : remote;
+
 const fakeGit = (world: World, dir: string, args: readonly string[]): ExecResult => {
   const said = (out: string): ExecResult => ({ code: 0, out, err: "" });
   const fatal = (message: string): ExecResult => ({ code: 128, out: "", err: `fatal: ${message}\n` });
@@ -160,7 +166,18 @@ const fakeGit = (world: World, dir: string, args: readonly string[]): ExecResult
   if (command === "rev-parse --show-toplevel") return said(`${tree.path}\n`);
   if (args[0] === "status") return said(tree.changes ?? "");
   if (args[0] === "log") return said((tree.reflog ?? []).map((line) => `${line}\n`).join(""));
-  if (args[0] === "remote") return said(repo.remotes.map((name) => `${name}\n`).join(""));
+  if (command === "remote") return said(repo.remotes.map((remote) => `${remoteOf(remote).name}\n`).join(""));
+  if (command === "remote get-url") {
+    const remote = repo.remotes.map(remoteOf).find(({ name }) => name === args.at(-1));
+    if (!remote) return fatal(`No such remote '${args.at(-1)}'`);
+    const fetchUrl = `https://git.example/${remote.name}.git`;
+    return said((args.includes("--push") ? (remote.push ?? [fetchUrl]) : [fetchUrl]).map((url) => `${url}\n`).join(""));
+  }
+  if (args[0] === "ls-remote") {
+    const path = join(dir, args[1] ?? "");
+    const there = world.repos.some(({ trees }) => trees[0]?.path === path);
+    return there ? said("") : fatal(`'${args[1]}' does not appear to be a git repository`);
+  }
   if (args[0] === "cat-file") return args[2] === `${tree.head}^{commit}` ? said("") : fatal("Not a valid object name");
   if (args[0] === "rev-list") return said(`${tree.head && args.includes(tree.head) ? 0 : (tree.unpushed ?? 0)}\n`);
   return fatal(`fake git: unknown ${args.join(" ")}`);

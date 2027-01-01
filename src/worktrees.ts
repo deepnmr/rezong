@@ -92,7 +92,7 @@ export const laneWorktrees = async (
 
   const trees: Worktree[] = [];
   for (const tree of found) {
-    const problem = tree.problem ?? (await unsavedWork(run, tree.path, pushedCommits));
+    const problem = tree.problem ?? (await unsavedWork(run, tree, pushedCommits));
     trees.push(problem === undefined ? tree : { ...tree, problem });
   }
   return trees;
@@ -100,11 +100,44 @@ export const laneWorktrees = async (
 
 const count = (amount: number, one: string, many: string): string => `${amount} ${amount === 1 ? one : many}`;
 
+/** What git reads as an address wherever it stands: a scheme, `host:path`, or a path written as one. */
+const ADDRESS = /^(\/|~|\.\.?\/)|:/;
+
+/** Whether `url`, a push URL as git reports it, is a mere word put there to make every push fail. */
+const leadsNowhere = async (run: Runner, { path, main }: Worktree, url: string): Promise<boolean> => {
+  if (ADDRESS.test(url)) return false;
+  // Git takes such a word for a relative path, so a repository of that name can be pushed to.
+  for (const folder of new Set([path, main])) {
+    const asked = await git(run, folder, "ls-remote", `./${url}`);
+    if (asked.code === 0 || !/does not appear to be a git repository/.test(asked.err)) return false;
+  }
+  return true;
+};
+
+/** Whether pushing to `remote` was switched off: it has push URLs of its own, and none of them leads anywhere. */
+const pushBlocked = async (run: Runner, tree: Worktree, remote: string): Promise<boolean> => {
+  const urls = async (...kind: string[]): Promise<string[]> => {
+    const asked = await git(run, tree.path, "remote", "get-url", ...kind, "--all", remote);
+    return asked.code === 0 ? asked.out.split("\n").filter((line) => line !== "") : [];
+  };
+  const fetchUrls = await urls();
+  const pushUrls = await urls("--push");
+  if (fetchUrls.length === 0 || pushUrls.length === 0) return false;
+  for (const url of pushUrls) if (fetchUrls.includes(url) || !(await leadsNowhere(run, tree, url))) return false;
+  return true;
+};
+
+const canPushSomewhere = async (run: Runner, tree: Worktree, remotes: readonly string[]): Promise<boolean> => {
+  for (const remote of remotes) if (!(await pushBlocked(run, tree, remote))) return true;
+  return false;
+};
+
 const unsavedWork = async (
   run: Runner,
-  path: string,
+  tree: Worktree,
   pushedCommits: readonly string[],
 ): Promise<string | undefined> => {
+  const { path } = tree;
   const problems: string[] = [];
   const status = await git(run, path, "status", "--porcelain", "--untracked-files=no");
   if (status.code !== 0) return `git cannot be asked: ${reason(status)}`;
@@ -112,7 +145,8 @@ const unsavedWork = async (
   if (changes > 0) problems.push(count(changes, "changed tracked file", "changed tracked files"));
 
   const remotes = await git(run, path, "remote");
-  if (remotes.out.trim() !== "") {
+  if (remotes.code !== 0) problems.push(`git cannot be asked: ${reason(remotes)}`);
+  else if (await canPushSomewhere(run, tree, remotes.out.split("\n").filter((name) => name !== ""))) {
     const known: string[] = [];
     for (const commit of pushedCommits)
       if ((await git(run, path, "cat-file", "-e", `${commit}^{commit}`)).code === 0) known.push(commit);

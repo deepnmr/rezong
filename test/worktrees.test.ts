@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 
 import type { Runner } from "../src/types.ts";
 import { laneWorktrees, removeWorktree } from "../src/worktrees.ts";
-import { fakeRunner, HEAD_SHA, newWorld, type FakeTree, type World } from "./fakes.ts";
+import { fakeRunner, HEAD_SHA, newWorld, type FakeRemote, type FakeTree, type World } from "./fakes.ts";
 
-const worldWith = (trees: FakeTree[], remotes = ["origin"]): World => {
+const worldWith = (trees: FakeTree[], remotes: FakeRemote[] = ["origin"]): World => {
   const world = newWorld();
   world.repos.push({ remotes, trees });
   return world;
@@ -96,6 +96,57 @@ describe("laneWorktrees", () => {
 
   test("a repository without remotes has nowhere to push", async () => {
     expect((await look(worldWith([{ path: "/repo", unpushed: 9 }], [])))[0]?.problem).toBeUndefined();
+  });
+
+  describe("remotes that pushing was switched off for", () => {
+    const blocked = { name: "origin", push: ["DISABLED-use-.numaru/release.py"] };
+    const problemWith = async (remotes: FakeRemote[], tree: Partial<FakeTree> = {}) =>
+      (await look(worldWith([{ path: "/repo", unpushed: 444, ...tree }], remotes)))[0]?.problem;
+
+    test("only such remotes: commits have nowhere to go and are not counted", async () => {
+      expect(await problemWith([blocked])).toBeUndefined();
+      expect(await problemWith([blocked, { name: "old", push: ["no_push", "DISABLED"] }])).toBeUndefined();
+    });
+
+    test("one remote or push URL that can be pushed to: commits are counted", async () => {
+      expect(await problemWith([blocked, "backup"])).toBe("444 commits on no remote");
+      expect(await problemWith(["origin"])).toBe("444 commits on no remote");
+      const addresses = ["https://x.example/a.git", "git@x.example:a.git", "host:a", "/srv/a.git", "../a.git", "~/a.git"];
+      for (const url of addresses)
+        expect(await problemWith([{ name: "origin", push: ["DISABLED", url] }])).toBe("444 commits on no remote");
+    });
+
+    test("a word that names a repository in the worktree or the main folder is a place to push to", async () => {
+      const remotes = [{ name: "origin", push: ["mirror.git"] }];
+      for (const path of ["/repo/mirror.git", "/wt/alpha/mirror.git"]) {
+        const world = worldWith([{ path: "/repo" }, { path: "/wt/alpha", unpushed: 2 }], remotes);
+        world.repos.push({ remotes: [], trees: [{ path }] });
+        expect((await look(world))[0]?.problem).toBe("2 commits on no remote");
+      }
+    });
+
+    test("a changed tracked file is a problem whatever the remotes are", async () => {
+      const changes = " M a.ts\n";
+      expect(await problemWith([blocked], { changes })).toBe("1 changed tracked file");
+      for (const remotes of [[blocked, "backup"], ["origin"]])
+        expect(await problemWith(remotes, { changes })).toBe("1 changed tracked file, 444 commits on no remote");
+    });
+
+    test("a git that cannot tell the remotes, their URLs or what is behind them does not excuse the commits", async () => {
+      const counted = "444 commits on no remote";
+      const answers = {
+        remote: "git cannot be asked: fatal: broken",
+        "get-url": counted,
+        "--push": counted,
+        "ls-remote": counted,
+      };
+      for (const [broken, problem] of Object.entries(answers)) {
+        const fine = fakeRunner(worldWith([{ path: "/repo", unpushed: 444 }], [blocked]));
+        const run: Runner = async (argv) =>
+          argv.includes(broken) ? { code: 128, out: "", err: "fatal: broken" } : fine(argv);
+        expect((await laneWorktrees(run, { key: "alpha", cwd: "/repo" }, []))[0]?.problem).toBe(problem);
+      }
+    });
   });
 
   test("the head of a merged pull request counts as pushed, even with its branch deleted", async () => {
